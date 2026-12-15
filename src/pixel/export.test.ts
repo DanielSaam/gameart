@@ -80,6 +80,25 @@ describe('document + editor', () => {
     expect(cel()).toEqual([R, 0, R, R]);
   });
 
+  it('restores a saved history after reload', () => {
+    const ed = new Editor(createDoc({ width: 2, height: 1, palette: [R] }));
+    ed.setColor(R);
+    ed.startStroke(0, 0);
+    ed.endStroke();
+    // simulate persisting doc + history in one record and loading it again
+    const saved = structuredClone({ doc: ed.doc, history: ed.history });
+    const ed2 = new Editor(saved.doc);
+    ed2.load(saved.doc, saved.history);
+    expect(ed2.canUndo).toBe(true);
+    ed2.startStroke(1, 0);
+    ed2.endStroke();
+    ed2.undo();
+    ed2.undo();
+    expect(Array.from(ed2.doc.frames[0].cels[ed2.layerId])).toEqual([0, 0]);
+    ed2.redo();
+    expect(Array.from(ed2.doc.frames[0].cels[ed2.layerId])).toEqual([R, 0]);
+  });
+
   it('cancelStroke leaves no trace (two-finger gesture)', () => {
     const ed = new Editor(createDoc({ width: 2, height: 1, palette: [R] }));
     ed.setColor(R);

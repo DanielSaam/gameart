@@ -6,7 +6,7 @@ import { compositeOver, drawLine, drawRect, floodFill, flipHorizontal, flipVerti
 
 export type Tool = 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'move';
 
-interface Snapshot {
+export interface Snapshot {
   doc: PixelDoc;
   frameIndex: number;
   layerId: string;
@@ -23,6 +23,11 @@ interface Stroke {
 }
 
 const HISTORY_LIMIT = 100;
+
+export interface EditorHistory {
+  undo: Snapshot[];
+  redo: Snapshot[];
+}
 
 export type ChangeKind = 'pixels' | 'structure' | 'selection' | 'settings';
 
@@ -64,14 +69,19 @@ export class Editor extends EventTarget {
     this.dispatchEvent(new CustomEvent<ChangeKind>('change', { detail: kind }));
   }
 
-  /** Replaces the whole document (open / new project). Clears history. */
-  load(doc: PixelDoc): void {
+  /** Undo/redo stacks, for persisting them together with the document. */
+  get history(): EditorHistory {
+    return { undo: this.undoStack, redo: this.redoStack };
+  }
+
+  /** Replaces the whole document (open / new project). Restores the given history, else clears it. */
+  load(doc: PixelDoc, history?: EditorHistory): void {
     this.doc = doc;
     this.frameIndex = 0;
     this.layerId = doc.layers[doc.layers.length - 1].id;
     if (doc.palette.length) this.color = doc.palette[0];
-    this.undoStack = [];
-    this.redoStack = [];
+    this.undoStack = history?.undo ?? [];
+    this.redoStack = history?.redo ?? [];
     this.owned.clear();
     this.stroke = null;
     this.emit('structure');

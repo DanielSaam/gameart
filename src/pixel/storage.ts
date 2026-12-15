@@ -1,5 +1,6 @@
 import { idb } from '../shared/idb';
 import type { PixelDoc } from './document';
+import type { EditorHistory } from './editor';
 import { compositeFrame, surfaceToCanvas } from './export';
 import { scaleNearest } from './raster';
 
@@ -12,6 +13,17 @@ export interface StoredProject {
   frames: number;
   thumb: string;
   doc: PixelDoc;
+  /**
+   * Undo/redo stacks. Stored in the same record as doc so IndexedDB's
+   * structured clone keeps cel buffers shared between doc and snapshots
+   * (each buffer is written once, and copy-on-write stays valid after loading).
+   */
+  history?: EditorHistory;
+}
+
+export interface LoadedProject {
+  doc: PixelDoc;
+  history?: EditorHistory;
 }
 
 const LAST_KEY = 'pixel.lastProjectId';
@@ -22,7 +34,7 @@ function thumbnail(doc: PixelDoc): string {
   return surfaceToCanvas(scaleNearest(s, factor)).toDataURL('image/png');
 }
 
-export async function saveProject(doc: PixelDoc): Promise<void> {
+export async function saveProject(doc: PixelDoc, history?: EditorHistory): Promise<void> {
   const rec: StoredProject = {
     id: doc.id,
     name: doc.name,
@@ -32,6 +44,7 @@ export async function saveProject(doc: PixelDoc): Promise<void> {
     frames: doc.frames.length,
     thumb: thumbnail(doc),
     doc,
+    history,
   };
   await idb.set('pixelProjects', doc.id, rec);
   await idb.set('settings', LAST_KEY, doc.id);
@@ -46,9 +59,15 @@ export async function loadProject(id: string): Promise<PixelDoc | undefined> {
   return (await idb.get<StoredProject>('pixelProjects', id))?.doc;
 }
 
-export async function loadLastProject(): Promise<PixelDoc | undefined> {
+/** Like loadProject, plus the saved undo/redo history. */
+export async function loadProjectWithHistory(id: string): Promise<LoadedProject | undefined> {
+  const rec = await idb.get<StoredProject>('pixelProjects', id);
+  return rec && { doc: rec.doc, history: rec.history };
+}
+
+export async function loadLastProject(): Promise<LoadedProject | undefined> {
   const id = await idb.get<string>('settings', LAST_KEY);
-  return id ? loadProject(id) : undefined;
+  return id ? loadProjectWithHistory(id) : undefined;
 }
 
 export async function deleteProject(id: string): Promise<void> {

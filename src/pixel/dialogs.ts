@@ -6,7 +6,7 @@ import type { Editor } from './editor';
 import { buildSpritesheet, compositeFrame, godotSpriteFrames, imageFileToSurface, safeName, surfaceToPngBlob } from './export';
 import { scaleNearest } from './raster';
 import { PALETTE_PRESETS, parseHexPalette, presetToPixels } from './palettes';
-import { deleteProject, listProjects, loadProject } from './storage';
+import { deleteProject, listProjects, loadProjectWithHistory, type LoadedProject } from './storage';
 
 const SIZES = [8, 16, 24, 32, 48, 64, 128];
 
@@ -88,9 +88,9 @@ export async function resizeDialog(ed: Editor): Promise<void> {
   });
 }
 
-export async function projectsDialog(currentId: string): Promise<PixelDoc | null> {
+export async function projectsDialog(currentId: string): Promise<LoadedProject | null> {
   const projects = await listProjects();
-  return modal<PixelDoc>('Projekte', (close) => {
+  return modal<LoadedProject>('Projekte', (close) => {
     if (!projects.length) return [h('p', { class: 'hint' }, 'Noch keine gespeicherten Projekte.')];
     const list = h('ul', { class: 'project-list' });
     for (const p of projects) {
@@ -99,7 +99,7 @@ export async function projectsDialog(currentId: string): Promise<PixelDoc | null
         { class: p.id === currentId ? 'active' : '' },
         h('img', { src: p.thumb, alt: '', class: 'pixelated' }),
         h('div', { class: 'grow' }, h('strong', {}, p.name), h('small', {}, `${p.width}×${p.height} · ${p.frames} Frame${p.frames === 1 ? '' : 's'} · ${new Date(p.updated).toLocaleString('de-DE')}`)),
-        h('button', { onclick: async () => close((await loadProject(p.id)) ?? null) }, 'Öffnen'),
+        h('button', { onclick: async () => close((await loadProjectWithHistory(p.id)) ?? null) }, 'Öffnen'),
         p.id === currentId
           ? null
           : h(
