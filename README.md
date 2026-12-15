@@ -19,6 +19,7 @@ Mobile-first Web-App (PWA) zum Erstellen von Pixelart, Sprite-Animationen und Lo
 - **Modi:** Objekt, Punkte, Flächen; Gizmo zum Verschieben/Drehen/Skalieren (auch für Punkte und Flächen), Einrasten (12,5 cm / 15°), Mehrfachauswahl
 - **Modellieren:** Extrudieren, Einrücken (Inset), Flächen teilen, Punkte verbinden, Fläche aus Punkten füllen, Normalen umdrehen, Löschen, Objekt duplizieren/spiegeln, Ursprung unten mittig
 - **Materialien:** Farben, Texturen direkt aus Pixel-Projekten (oder Bilddatei), scharf gefiltert; Box-Projektion für UVs (1 m = 1 Textur), Transparenz als Alpha-Maske
+- **UV-Editor:** Textur mit den UVs der gewählten Flächen, live in 3D; Flächen per „Bereich“ auf eine Kachel legen (einzeln oder zusammen), verschieben, Eckpunkte ziehen, drehen, spiegeln, skalieren, auf Pixel einrasten; zwei Finger zoomen
 - **Export:** **GLB (glTF 2.0)** mit eingebetteten Texturen, ein Knoten pro Objekt, optional Godot-Kollisions-Suffixe (`-col`, `-convcol`, `-colonly`)
 - **Speichern:** automatisch (IndexedDB), Projektliste mit Vorschau, Projektdatei `.gameart3d.json`
 - **Bedienung:** ein Finger dreht die Ansicht, zwei Finger verschieben/zoomen, antippen wählt aus; Tasten 1/2/3, G/R/S, E, I, A, F, Entf, Strg+D, Strg+Z/Y
@@ -65,6 +66,8 @@ src/
     editor.ts      Zustand, Auswahl, Undo/Redo (ohne Three.js, getestet)
     geometry.ts    Polygone → flach schattierte BufferGeometry
     viewport.ts    Three.js-Szene, Orbit/Touch, Gizmo, Picking
+    uvedit.ts      reine UV-Operationen
+    uvpanel.ts     UV-Editor (Canvas, Touch)
     export.ts      GLB-Export für Godot
     app.ts         Oberfläche
 ```
