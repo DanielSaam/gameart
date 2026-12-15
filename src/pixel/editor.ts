@@ -1,0 +1,468 @@
+import { uid } from '../shared/ids';
+import { type Pixel } from './color';
+import { createCel, getCel, shallowCloneDoc, type Layer, type PixelDoc } from './document';
+import { compositeFrame } from './export';
+import { compositeOver, drawLine, drawRect, floodFill, flipHorizontal, flipVertical, getPixel, setPixel, shiftInto, type Surface } from './raster';
+
+export type Tool = 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'move';
+
+interface Snapshot {
+  doc: PixelDoc;
+  frameIndex: number;
+  layerId: string;
+}
+
+interface Stroke {
+  tool: Tool;
+  startX: number;
+  startY: number;
+  lastX: number;
+  lastY: number;
+  /** Copy of the cel at stroke start (for shape preview / move). */
+  original?: Uint32Array;
+}
+
+const HISTORY_LIMIT = 100;
+
+export type ChangeKind = 'pixels' | 'structure' | 'selection' | 'settings';
+
+/**
+ * Holds the document and all editing state. Emits "change" events with
+ * detail = ChangeKind. Pixel buffers are copy-on-write: anything that writes
+ * pixels must go through writableCel() inside begin()/commit().
+ */
+export class Editor extends EventTarget {
+  doc: PixelDoc;
+  frameIndex = 0;
+  layerId: string;
+  tool: Tool = 'pencil';
+  color: Pixel;
+  mirrorX = false;
+  onionSkin = false;
+  showGrid = true;
+  filledRect = false;
+
+  private undoStack: Snapshot[] = [];
+  private redoStack: Snapshot[] = [];
+  private owned = new Set<Uint32Array>();
+  private stroke: Stroke | null = null;
+  private inTransaction = false;
+  /** Incremented on every visible change; used by the view to cache composites. */
+  version = 0;
+
+  constructor(doc: PixelDoc) {
+    super();
+    this.doc = doc;
+    this.layerId = doc.layers[doc.layers.length - 1].id;
+    this.color = doc.palette[0] ?? 0xff000000;
+  }
+
+  /* ---------- events ---------- */
+
+  emit(kind: ChangeKind): void {
+    this.version++;
+    this.dispatchEvent(new CustomEvent<ChangeKind>('change', { detail: kind }));
+  }
+
+  /** Replaces the whole document (open / new project). Clears history. */
+  load(doc: PixelDoc): void {
+    this.doc = doc;
+    this.frameIndex = 0;
+    this.layerId = doc.layers[doc.layers.length - 1].id;
+    if (doc.palette.length) this.color = doc.palette[0];
+    this.undoStack = [];
+    this.redoStack = [];
+    this.owned.clear();
+    this.stroke = null;
+    this.emit('structure');
+  }
+
+  /* ---------- history ---------- */
+
+  private snapshot(): Snapshot {
+    return { doc: shallowCloneDoc(this.doc), frameIndex: this.frameIndex, layerId: this.layerId };
+  }
+
+  private restore(s: Snapshot): void {
+    this.doc = s.doc;
+    this.frameIndex = Math.min(s.frameIndex, this.doc.frames.length - 1);
+    this.layerId = this.doc.layers.some((l) => l.id === s.layerId) ? s.layerId : this.doc.layers[this.doc.layers.length - 1].id;
+    this.owned.clear();
+  }
+
+  begin(): void {
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
+    this.redoStack = [];
+    this.owned.clear();
+    this.inTransaction = true;
+  }
+
+  commit(kind: ChangeKind = 'pixels'): void {
+    this.inTransaction = false;
+    this.emit(kind);
+  }
+
+  /** Reverts everything since begin() without leaving a history entry. */
+  cancel(): void {
+    const s = this.undoStack.pop();
+    if (s) this.restore(s);
+    this.inTransaction = false;
+    this.stroke = null;
+    this.emit('structure');
+  }
+
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  undo(): void {
+    if (this.stroke) this.endStroke();
+    const s = this.undoStack.pop();
+    if (!s) return;
+    this.redoStack.push(this.snapshot());
+    this.restore(s);
+    this.emit('structure');
+  }
+
+  redo(): void {
+    const s = this.redoStack.pop();
+    if (!s) return;
+    this.undoStack.push(this.snapshot());
+    this.restore(s);
+    this.emit('structure');
+  }
+
+  /** Runs a structural change as one undoable step. */
+  mutate(fn: (doc: PixelDoc) => void, kind: ChangeKind = 'structure'): void {
+    this.begin();
+    fn(this.doc);
+    this.commit(kind);
+  }
+
+  /** Returns a cel that may be written to in the current transaction. */
+  writableCel(frameIndex = this.frameIndex, layerId = this.layerId): Uint32Array {
+    if (!this.inTransaction) throw new Error('writableCel outside of a transaction');
+    const frame = this.doc.frames[frameIndex];
+    const cel = getCel(this.doc, frameIndex, layerId);
+    if (this.owned.has(cel)) return cel;
+    const copy = cel.slice();
+    frame.cels[layerId] = copy;
+    this.owned.add(copy);
+    return copy;
+  }
+
+  private surface(data: Uint32Array): Surface {
+    return { data, width: this.doc.width, height: this.doc.height };
+  }
+
+  /* ---------- selection ---------- */
+
+  get layer(): Layer {
+    return this.doc.layers.find((l) => l.id === this.layerId)!;
+  }
+
+  selectFrame(i: number): void {
+    this.frameIndex = Math.max(0, Math.min(this.doc.frames.length - 1, i));
+    this.emit('selection');
+  }
+
+  selectLayer(id: string): void {
+    this.layerId = id;
+    this.emit('selection');
+  }
+
+  setTool(t: Tool): void {
+    this.tool = t;
+    this.emit('settings');
+  }
+
+  setColor(p: Pixel): void {
+    this.color = p;
+    this.emit('settings');
+  }
+
+  /* ---------- strokes (pointer input in document pixel coordinates) ---------- */
+
+  get isStroking(): boolean {
+    return this.stroke !== null;
+  }
+
+  /** Returns false if nothing was started (e.g. picker, hidden layer). */
+  startStroke(x: number, y: number): boolean {
+    const tool = this.tool;
+    if (tool === 'picker') {
+      this.pick(x, y);
+      return false;
+    }
+    if (!this.layer.visible) {
+      this.dispatchEvent(new CustomEvent('notice', { detail: 'Die aktive Ebene ist ausgeblendet.' }));
+      return false;
+    }
+    this.begin();
+    const cel = this.writableCel();
+    const s = this.surface(cel);
+    this.stroke = { tool, startX: x, startY: y, lastX: x, lastY: y };
+    switch (tool) {
+      case 'pencil':
+      case 'eraser':
+        this.plot(s, x, y, x, y);
+        break;
+      case 'fill': {
+        const n = floodFill(s, x, y, this.color);
+        if (this.mirrorX) floodFill(s, this.doc.width - 1 - x, y, this.color);
+        this.stroke = null;
+        if (n === 0) {
+          this.cancel();
+          return false;
+        }
+        this.commit();
+        return false;
+      }
+      case 'line':
+      case 'rect':
+      case 'move':
+        this.stroke.original = cel.slice();
+        this.updateShape(s, x, y);
+        break;
+    }
+    this.emit('pixels');
+    return true;
+  }
+
+  moveStroke(x: number, y: number): void {
+    const st = this.stroke;
+    if (!st || (x === st.lastX && y === st.lastY)) return;
+    const s = this.surface(this.writableCel());
+    if (st.tool === 'pencil' || st.tool === 'eraser') this.plot(s, st.lastX, st.lastY, x, y);
+    else this.updateShape(s, x, y);
+    st.lastX = x;
+    st.lastY = y;
+    this.emit('pixels');
+  }
+
+  endStroke(): void {
+    if (!this.stroke) return;
+    this.stroke = null;
+    this.commit();
+  }
+
+  cancelStroke(): void {
+    if (!this.stroke) return;
+    this.cancel();
+  }
+
+  private plot(s: Surface, x0: number, y0: number, x1: number, y1: number): void {
+    const p = this.tool === 'eraser' ? 0 : this.color;
+    drawLine(s, x0, y0, x1, y1, p);
+    if (this.mirrorX) {
+      const w = this.doc.width - 1;
+      drawLine(s, w - x0, y0, w - x1, y1, p);
+    }
+  }
+
+  private updateShape(s: Surface, x: number, y: number): void {
+    const st = this.stroke!;
+    const w = this.doc.width - 1;
+    if (st.tool === 'move') {
+      shiftInto(s, st.original!, x - st.startX, y - st.startY);
+      return;
+    }
+    s.data.set(st.original!);
+    if (st.tool === 'line') {
+      drawLine(s, st.startX, st.startY, x, y, this.color);
+      if (this.mirrorX) drawLine(s, w - st.startX, st.startY, w - x, y, this.color);
+    } else {
+      drawRect(s, st.startX, st.startY, x, y, this.color, this.filledRect);
+      if (this.mirrorX) drawRect(s, w - st.startX, st.startY, w - x, y, this.color, this.filledRect);
+    }
+  }
+
+  pick(x: number, y: number): void {
+    const own = getPixel(this.surface(getCel(this.doc, this.frameIndex, this.layerId)), x, y);
+    const p = own >>> 24 ? own : getPixel(compositeFrame(this.doc, this.frameIndex), x, y);
+    if (p >>> 24 === 0) return;
+    this.color = p;
+    this.emit('settings');
+  }
+
+  /* ---------- layers ---------- */
+
+  addLayer(): void {
+    this.mutate((doc) => {
+      const layer: Layer = { id: uid('l'), name: `Ebene ${doc.layers.length + 1}`, visible: true, opacity: 1 };
+      const idx = doc.layers.findIndex((l) => l.id === this.layerId);
+      doc.layers.splice(idx + 1, 0, layer);
+      for (const f of doc.frames) f.cels[layer.id] = createCel(doc);
+      this.layerId = layer.id;
+    });
+  }
+
+  duplicateLayer(): void {
+    this.mutate((doc) => {
+      const src = this.layer;
+      const layer: Layer = { ...src, id: uid('l'), name: `${src.name} Kopie` };
+      doc.layers.splice(doc.layers.indexOf(src) + 1, 0, layer);
+      for (const f of doc.frames) f.cels[layer.id] = (f.cels[src.id] ?? createCel(doc)).slice();
+      this.layerId = layer.id;
+    });
+  }
+
+  deleteLayer(): void {
+    if (this.doc.layers.length <= 1) return;
+    this.mutate((doc) => {
+      const idx = doc.layers.findIndex((l) => l.id === this.layerId);
+      const [removed] = doc.layers.splice(idx, 1);
+      for (const f of doc.frames) delete f.cels[removed.id];
+      this.layerId = doc.layers[Math.max(0, idx - 1)].id;
+    });
+  }
+
+  moveLayer(delta: number): void {
+    const idx = this.doc.layers.findIndex((l) => l.id === this.layerId);
+    const to = idx + delta;
+    if (to < 0 || to >= this.doc.layers.length) return;
+    this.mutate((doc) => {
+      const [l] = doc.layers.splice(idx, 1);
+      doc.layers.splice(to, 0, l);
+    });
+  }
+
+  mergeLayerDown(): void {
+    const idx = this.doc.layers.findIndex((l) => l.id === this.layerId);
+    if (idx <= 0) return;
+    this.mutate((doc) => {
+      const top = doc.layers[idx];
+      const below = doc.layers[idx - 1];
+      for (let f = 0; f < doc.frames.length; f++) {
+        const dst = this.writableCel(f, below.id);
+        const src = doc.frames[f].cels[top.id];
+        if (src) compositeOver(dst, src, top.opacity);
+        delete doc.frames[f].cels[top.id];
+      }
+      doc.layers.splice(idx, 1);
+      this.layerId = below.id;
+    });
+  }
+
+  updateLayer(id: string, patch: Partial<Omit<Layer, 'id'>>): void {
+    this.mutate((doc) => Object.assign(doc.layers.find((l) => l.id === id)!, patch));
+  }
+
+  /* ---------- frames ---------- */
+
+  addFrame(duplicate = false): void {
+    this.mutate((doc) => {
+      const src = doc.frames[this.frameIndex];
+      const cels: Record<string, Uint32Array> = {};
+      for (const l of doc.layers) cels[l.id] = duplicate && src.cels[l.id] ? src.cels[l.id].slice() : createCel(doc);
+      doc.frames.splice(this.frameIndex + 1, 0, { id: uid('f'), cels });
+      this.frameIndex++;
+    });
+  }
+
+  deleteFrame(): void {
+    if (this.doc.frames.length <= 1) return;
+    this.mutate((doc) => {
+      doc.frames.splice(this.frameIndex, 1);
+      this.frameIndex = Math.min(this.frameIndex, doc.frames.length - 1);
+    });
+  }
+
+  moveFrame(delta: number): void {
+    const to = this.frameIndex + delta;
+    if (to < 0 || to >= this.doc.frames.length) return;
+    this.mutate((doc) => {
+      const [f] = doc.frames.splice(this.frameIndex, 1);
+      doc.frames.splice(to, 0, f);
+      this.frameIndex = to;
+    });
+  }
+
+  /* ---------- whole-cel operations ---------- */
+
+  flip(axis: 'h' | 'v'): void {
+    this.mutate(() => {
+      const s = this.surface(this.writableCel());
+      if (axis === 'h') flipHorizontal(s);
+      else flipVertical(s);
+    }, 'pixels');
+  }
+
+  clearCel(): void {
+    this.mutate(() => this.writableCel().fill(0), 'pixels');
+  }
+
+  /** Changes the canvas size. anchor: 0..1 per axis (0.5 = centered). */
+  resize(width: number, height: number, anchorX = 0.5, anchorY = 0.5): void {
+    if (width === this.doc.width && height === this.doc.height) return;
+    this.mutate((doc) => {
+      const ox = Math.round((width - doc.width) * anchorX);
+      const oy = Math.round((height - doc.height) * anchorY);
+      for (const f of doc.frames) {
+        for (const id of Object.keys(f.cels)) {
+          const src = f.cels[id];
+          const dst = new Uint32Array(width * height);
+          for (let y = 0; y < doc.height; y++) {
+            const ty = y + oy;
+            if (ty < 0 || ty >= height) continue;
+            for (let x = 0; x < doc.width; x++) {
+              const tx = x + ox;
+              if (tx >= 0 && tx < width) dst[ty * width + tx] = src[y * doc.width + x];
+            }
+          }
+          f.cels[id] = dst;
+        }
+      }
+      doc.width = width;
+      doc.height = height;
+    });
+  }
+
+  /* ---------- palette ---------- */
+
+  setPalette(palette: Pixel[]): void {
+    this.mutate((doc) => {
+      doc.palette = [...palette];
+    }, 'settings');
+  }
+
+  addToPalette(p: Pixel): void {
+    if (this.doc.palette.includes(p)) return;
+    this.mutate((doc) => doc.palette.push(p), 'settings');
+  }
+
+  removeFromPalette(p: Pixel): void {
+    this.mutate((doc) => {
+      doc.palette = doc.palette.filter((c) => c !== p);
+    }, 'settings');
+  }
+
+  /* ---------- misc ---------- */
+
+  setFps(fps: number): void {
+    this.mutate((doc) => {
+      doc.fps = Math.max(1, Math.min(60, Math.round(fps)));
+    }, 'settings');
+  }
+
+  rename(name: string): void {
+    this.mutate((doc) => {
+      doc.name = name.trim() || 'Unbenannt';
+    }, 'settings');
+  }
+
+  /** Puts a surface into the current cel (e.g. pasted/imported image), top-left aligned. */
+  stamp(src: Surface): void {
+    this.mutate(() => {
+      const dst = this.surface(this.writableCel());
+      for (let y = 0; y < src.height; y++) for (let x = 0; x < src.width; x++) {
+        const p = src.data[y * src.width + x];
+        if (p >>> 24) setPixel(dst, x, y, p);
+      }
+    }, 'pixels');
+  }
+}
