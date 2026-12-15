@@ -1,5 +1,5 @@
 import { h, modal, toast } from '../shared/dom';
-import { downloadBlob, pickFile, shareOrDownload } from '../shared/files';
+import { pickFile, saveFile, type SaveResult } from '../shared/files';
 import { pixelToHex } from './color';
 import { createDoc, deserializeDoc, MAX_SIZE, serializeDoc, type PixelDoc } from './document';
 import type { Editor } from './editor';
@@ -137,8 +137,18 @@ export async function openFile(): Promise<PixelDoc | null> {
   return deserializeDoc(await file.text());
 }
 
-export function saveProjectFile(doc: PixelDoc): void {
-  downloadBlob(new Blob([serializeDoc(doc)], { type: 'application/json' }), `${safeName(doc.name)}.gameart.json`);
+export async function saveProjectFile(doc: PixelDoc): Promise<void> {
+  try {
+    report(await saveFile(new Blob([serializeDoc(doc)], { type: 'application/json' }), `${safeName(doc.name)}.gameart.json`, { id: 'gameart-project', description: 'Gameart-Projekt' }));
+  } catch (e) {
+    toast((e as Error).message);
+  }
+}
+
+/** Short confirmation after saving; the share sheet and downloads say nothing on their own. */
+export function report(result: SaveResult): void {
+  if (result === 'saved') toast('Gespeichert.');
+  else if (result === 'downloaded') toast('Im Download-Ordner gespeichert.');
 }
 
 export async function exportDialog(ed: Editor): Promise<void> {
@@ -175,7 +185,7 @@ export async function exportDialog(ed: Editor): Promise<void> {
           {
             onclick: run(async () => {
               const s = scaleNearest(compositeFrame(doc, ed.frameIndex), +scale.value);
-              await shareOrDownload(await surfaceToPngBlob(s), doc.frames.length > 1 ? `${name}_${ed.frameIndex + 1}.png` : `${name}.png`);
+              report(await saveFile(() => surfaceToPngBlob(s), doc.frames.length > 1 ? `${name}_${ed.frameIndex + 1}.png` : `${name}.png`, { id: 'gameart-pixel-export', description: 'PNG-Bild' }));
             }),
           },
           'PNG – aktueller Frame',
@@ -185,7 +195,7 @@ export async function exportDialog(ed: Editor): Promise<void> {
           {
             onclick: run(async () => {
               const { sheet } = buildSpritesheet(doc, sheetOpts());
-              await shareOrDownload(await surfaceToPngBlob(sheet), `${name}_sheet.png`);
+              report(await saveFile(() => surfaceToPngBlob(sheet), `${name}_sheet.png`, { id: 'gameart-pixel-export', description: 'Spritesheet (PNG)' }));
             }),
           },
           'Spritesheet (PNG)',
@@ -196,7 +206,7 @@ export async function exportDialog(ed: Editor): Promise<void> {
             onclick: run(async () => {
               const { layout } = buildSpritesheet(doc, sheetOpts());
               const tres = godotSpriteFrames({ texturePath: `${name}_sheet.png`, layout, fps: doc.fps });
-              await shareOrDownload(new Blob([tres], { type: 'text/plain' }), `${name}_frames.tres`);
+              report(await saveFile(new Blob([tres], { type: 'text/plain' }), `${name}_frames.tres`, { id: 'gameart-pixel-export', description: 'Godot-Ressource' }));
             }),
           },
           'Godot SpriteFrames (.tres)',
@@ -255,9 +265,9 @@ export async function paletteDialog(ed: Editor): Promise<void> {
       h(
         'button',
         {
-          onclick: () => {
+          onclick: async () => {
             const text = ed.doc.palette.map((p) => pixelToHex(p).slice(1, 7)).join('\n') + '\n';
-            downloadBlob(new Blob([text], { type: 'text/plain' }), `${safeName(ed.doc.name)}.hex`);
+            report(await saveFile(new Blob([text], { type: 'text/plain' }), `${safeName(ed.doc.name)}.hex`, { id: 'gameart-palette', description: 'Palette' }));
           },
         },
         'Palette als .hex exportieren',
