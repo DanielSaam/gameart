@@ -3,8 +3,9 @@ import { downloadBlob, pickFile, shareOrDownload } from '../shared/files';
 import { pixelToHex } from './color';
 import { createDoc, deserializeDoc, MAX_SIZE, serializeDoc, type PixelDoc } from './document';
 import type { Editor } from './editor';
-import { buildSpritesheet, compositeFrame, godotSpriteFrames, imageFileToSurface, safeName, surfaceToPngBlob } from './export';
-import { scaleNearest } from './raster';
+import { buildSpritesheet, compositeFrame, godotSpriteFrames, imageFileToSurface, safeName, surfaceToCanvas, surfaceToPngBlob } from './export';
+import { uid } from '../shared/ids';
+import { guessFrameSize, scaleNearest, sliceSheet } from './raster';
 import { PALETTE_PRESETS, parseHexPalette, presetToPixels } from './palettes';
 import { deleteProject, listProjects, loadProjectWithHistory, type LoadedProject } from './storage';
 
@@ -129,10 +130,8 @@ export async function openFile(): Promise<PixelDoc | null> {
     const s = await imageFileToSurface(file, MAX_SIZE);
     const doc = createDoc({ name: file.name.replace(/\.[^.]+$/, ''), width: s.width, height: s.height, palette: presetToPixels(PALETTE_PRESETS[0]) });
     doc.frames[0].cels[doc.layers[0].id] = s.data;
-    // collect up to 64 colors from the image as palette
-    const colors = new Set<number>();
-    for (const p of s.data) if (p >>> 24 === 255 && colors.size < 64) colors.add(p);
-    if (colors.size) doc.palette = [...colors];
+    const colors = imagePalette(s);
+    if (colors.length) doc.palette = colors;
     return doc;
   }
   return deserializeDoc(await file.text());
@@ -280,3 +279,70 @@ export async function paletteDialog(ed: Editor): Promise<void> {
   });
 }
 
+
+/** Picks a spritesheet image and splits it into frames of a new document. */
+export async function importSheetDialog(): Promise<PixelDoc | null> {
+  const file = await pickFile('image/png,image/gif,image/webp');
+  if (!file) return null;
+  const sheet = await imageFileToSurface(file, 4096);
+  const guess = guessFrameSize(sheet.width, sheet.height);
+  return modal<PixelDoc>('Spritesheet importieren', (close) => {
+    const [wF, wI] = numberField('Frame-Breite', guess.w, 1, MAX_SIZE);
+    const [hF, hI] = numberField('Frame-Höhe', guess.h, 1, MAX_SIZE);
+    const [gF, gI] = numberField('Abstand zwischen Frames', 0, 0, 64);
+    const skip = h('input', { type: 'checkbox', checked: true });
+    const info = h('p', { class: 'hint' });
+    const src = surfaceToCanvas(sheet);
+    const zoom = Math.max(1, Math.min(8, Math.floor(400 / Math.max(sheet.width, sheet.height))));
+    const preview = h('canvas', { class: 'sheet-preview pixelated', width: String(sheet.width * zoom), height: String(sheet.height * zoom) });
+    const createBtn = h('button', { class: 'primary' }, 'Importieren');
+    const slice = () => sliceSheet(sheet, clampSize(+wI.value), clampSize(+hI.value), { gap: Math.max(0, +gI.value || 0), skipEmpty: skip.checked });
+    const update = () => {
+      const fw = clampSize(+wI.value);
+      const fh = clampSize(+hI.value);
+      const n = slice().length;
+      info.textContent = `Bild: ${sheet.width}×${sheet.height} px → ${n} Frame${n === 1 ? '' : 's'} à ${fw}×${fh} px (Zeile für Zeile).`;
+      createBtn.disabled = n === 0;
+      // draw the image with the frame grid on top
+      const g = preview.getContext('2d')!;
+      g.imageSmoothingEnabled = false;
+      g.clearRect(0, 0, preview.width, preview.height);
+      g.drawImage(src, 0, 0, preview.width, preview.height);
+      g.strokeStyle = 'rgba(90,169,255,0.9)';
+      g.lineWidth = 1;
+      const gap = Math.max(0, +gI.value || 0);
+      for (let y = 0; y + fh <= sheet.height; y += fh + gap)
+        for (let x = 0; x + fw <= sheet.width; x += fw + gap) g.strokeRect(x * zoom + 0.5, y * zoom + 0.5, fw * zoom - 1, fh * zoom - 1);
+    };
+    wI.oninput = hI.oninput = gI.oninput = skip.onchange = update;
+    createBtn.onclick = () => {
+      const frames = slice();
+      if (!frames.length) return;
+      const doc = createDoc({ name: file.name.replace(/\.[^.]+$/, ''), width: frames[0].width, height: frames[0].height, palette: [] });
+      const layerId = doc.layers[0].id;
+      doc.frames = frames.map((f) => ({ id: uid('f'), cels: { [layerId]: f.data } }));
+      doc.palette = imagePalette(sheet);
+      if (!doc.palette.length) doc.palette = presetToPixels(PALETTE_PRESETS[0]);
+      close(doc);
+    };
+    update();
+    return [
+      h('div', { class: 'sheet-preview-wrap' }, preview),
+      h('div', { class: 'row' }, wF, hF),
+      gF,
+      h('label', { class: 'check' }, skip, 'Leere Frames überspringen'),
+      info,
+      createBtn,
+    ];
+  });
+}
+
+/** Up to 64 distinct opaque colours of an image, for use as palette. */
+export function imagePalette(s: { data: Uint32Array }): number[] {
+  const colors = new Set<number>();
+  for (const p of s.data) {
+    if (p >>> 24 === 255) colors.add(p);
+    if (colors.size >= 64) break;
+  }
+  return [...colors];
+}

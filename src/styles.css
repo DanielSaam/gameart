@@ -93,7 +93,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; width: 100%; }
 .color-input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 
 @media (max-width: 480px) {
-  .bottombar .icon-btn { width: 38px; }
+  .bottombar .icon-btn { width: 35px; }
   .toggles { gap: 0; }
 }
 
@@ -156,3 +156,14 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; width: 100%; }
 .color-label { flex: 0 0 72px; }
 .color-field { padding: 2px; height: 36px; }
 .frame-select { min-height: 28px; margin-top: 2px; width: auto; }
+
+/* selection actions, floating over the stage */
+.sel-bar { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 2px; max-width: calc(100% - 12px); overflow-x: auto; background: var(--bg2); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px #0008; z-index: 2; }
+.sel-bar[hidden] { display: none; }
+.sel-bar .icon-btn { width: 40px; height: 40px; }
+
+/* spritesheet import */
+.sheet-preview-wrap { max-height: 40dvh; overflow: auto; border-radius: 8px; background: repeating-conic-gradient(#9c9cab 0 25%, #c8c8d0 0 50%) 0 0 / 12px 12px; }
+.sheet-preview { display: block; max-width: 100%; height: auto; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.check input { width: 20px; height: 20px; min-height: 0; }

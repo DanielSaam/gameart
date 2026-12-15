@@ -1,10 +1,11 @@
 import { h, modal, toast } from '../shared/dom';
 import { icon } from '../shared/icons';
 import { hexToPixel, pixelToHex } from './color';
-import { createDoc, type PixelDoc } from './document';
+import { createDoc, MAX_SIZE, type PixelDoc } from './document';
 import { Editor, type ChangeKind, type Tool } from './editor';
-import { compositeFrame, surfaceToCanvas } from './export';
-import { exportDialog, newDocDialog, openFile, paletteDialog, projectsDialog, resizeDialog, saveProjectFile } from './dialogs';
+import { compositeFrame, imageFileToSurface, surfaceToCanvas } from './export';
+import { pickFile } from '../shared/files';
+import { exportDialog, importSheetDialog, newDocDialog, openFile, paletteDialog, projectsDialog, resizeDialog, saveProjectFile } from './dialogs';
 import { PALETTE_PRESETS, presetToPixels } from './palettes';
 import { scaleNearest } from './raster';
 import { loadLastProject, requestPersistence, saveProject, type LoadedProject } from './storage';
@@ -18,6 +19,7 @@ const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'line', label: 'Linie', key: 'l' },
   { id: 'rect', label: 'Rechteck', key: 'u' },
   { id: 'move', label: 'Verschieben', key: 'm' },
+  { id: 'select', label: 'Auswahl', key: 's' },
 ];
 
 function iconBtn(name: string, label: string, onclick: () => void, extra: Record<string, unknown> = {}): HTMLButtonElement {
@@ -44,6 +46,7 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
   const framesEl = h('div', { class: 'frames' });
   const fpsInput = h('input', { type: 'number', min: '1', max: '60', class: 'fps', title: 'Bilder pro Sekunde' });
 
+  const selBar = h('div', { class: 'sel-bar' });
   const menuBtn = iconBtn('menu', 'Menü', () => openMenu());
   const topbar = h(
     'header',
@@ -99,10 +102,45 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
   );
 
   root.classList.add('pixel-app');
-  root.replaceChildren(topbar, h('main', { class: 'workspace' }, h('div', { class: 'stage' }, canvas), side), timeline, bottom);
+  root.replaceChildren(topbar, h('main', { class: 'workspace' }, h('div', { class: 'stage' }, canvas, selBar), side), timeline, bottom);
   const view = new CanvasView(ed, canvas);
 
   /* ---------- rendering of panels ---------- */
+  function renderSelBar() {
+    const show = ed.tool === 'select' || !!ed.selection;
+    selBar.hidden = !show;
+    if (!show) return;
+    const has = !!ed.selection;
+    selBar.replaceChildren(
+      iconBtn('selectAll', 'Alles auswählen (Strg+A)', () => ed.selectAll()),
+      iconBtn('copy', 'Kopieren (Strg+C)', () => copy()),
+      iconBtn('cut', 'Ausschneiden (Strg+X)', () => ed.cut() || toast('Auswahl ist leer.'), { disabled: !has }),
+      iconBtn('paste', 'Einfügen (Strg+V)', () => ed.paste(), { disabled: !ed.clipboard }),
+      iconBtn('rotateCw', 'Drehen 90° (R)', () => ed.rotateSelection(), { disabled: !has }),
+      iconBtn('flip', 'Horizontal spiegeln', () => ed.flip('h'), { disabled: !has }),
+      iconBtn('flipV', 'Vertikal spiegeln', () => ed.flip('v'), { disabled: !has }),
+      iconBtn('trash', 'Auswahl leeren (Entf)', () => ed.deleteSelection(), { disabled: !has }),
+      iconBtn('close', 'Auswahl aufheben (Esc)', () => ed.deselect(), { disabled: !has }),
+    );
+  }
+
+  function copy() {
+    if (ed.copy()) toast(ed.selection ? 'Auswahl kopiert.' : 'Ebene kopiert.');
+    else toast('Nichts zu kopieren.');
+  }
+
+  async function pasteImage() {
+    const file = await pickFile('image/png,image/gif,image/webp,image/jpeg');
+    if (!file) return;
+    try {
+      const img = await imageFileToSurface(file, MAX_SIZE);
+      ed.paste(img);
+      if (img.width > ed.doc.width || img.height > ed.doc.height) toast('Das Bild ist größer als die Leinwand und wurde abgeschnitten.');
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+
   function renderTools() {
     toolbar.replaceChildren(
       ...TOOLS.map((t) =>
@@ -217,6 +255,7 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
   ed.addEventListener('change', (e) => {
     const kind = (e as CustomEvent<ChangeKind>).detail;
     renderTop();
+    renderSelBar();
     if (kind === 'pixels') {
       // during strokes only refresh the current frame thumbnail, throttled
       if (!thumbRaf) thumbRaf = requestAnimationFrame(() => ((thumbRaf = 0), drawThumb(ed.frameIndex)));
@@ -299,12 +338,21 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
               toast((e as Error).message);
             }
           }),
+          item('Spritesheet importieren …', async () => {
+            try {
+              await replaceDoc(await importSheetDialog());
+            } catch (e) {
+              toast((e as Error).message);
+            }
+          }),
+          item('Bild einfügen (PNG in aktuelle Ebene) …', () => pasteImage()),
           item('Exportieren (PNG / Spritesheet / Godot) …', () => exportDialog(ed)),
           item('Projektdatei speichern', () => saveProjectFile(ed.doc)),
           h('hr'),
           item('Bildgröße ändern …', () => resizeDialog(ed)),
-          item('Ebene horizontal spiegeln', () => ed.flip('h')),
-          item('Ebene vertikal spiegeln', () => ed.flip('v')),
+          item(ed.selection ? 'Auswahl horizontal spiegeln' : 'Ebene horizontal spiegeln', () => ed.flip('h')),
+          item(ed.selection ? 'Auswahl vertikal spiegeln' : 'Ebene vertikal spiegeln', () => ed.flip('v')),
+          item(ed.selection ? 'Auswahl um 90° drehen' : 'Ebene um 90° drehen', () => ed.rotateSelection()),
           item('Ebene in diesem Frame leeren', () => ed.clearCel()),
           item('Palette …', () => paletteDialog(ed)),
           h('hr'),
@@ -313,7 +361,7 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
             'p',
             { class: 'hint' },
             'Tipps: Ein Finger zeichnet, zwei Finger verschieben und zoomen. Am Rechner: Mausrad zoomt, rechte Maustaste verschiebt. ',
-            'Tasten: B Stift, E Radierer, G Füllen, I Pipette, L Linie, U Rechteck, M Verschieben, X Spiegeln, Strg+Z / Strg+Y, Leertaste abspielen, ←/→ Frames.',
+            'Tasten: B Stift, E Radierer, G Füllen, I Pipette, L Linie, U Rechteck, M Verschieben, S Auswahl (in die Auswahl tippen und ziehen verschiebt sie), R Drehen, Strg+C / X / V, Entf, Esc, X Spiegel-Modus, Strg+Z / Strg+Y, Leertaste abspielen, ←/→ Frames.',
           ),
         ),
       ];
@@ -337,7 +385,17 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
       ed.redo();
       return;
     }
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey) {
+      if (k === 'c') (e.preventDefault(), copy());
+      else if (k === 'x') (e.preventDefault(), ed.cut());
+      else if (k === 'v') (e.preventDefault(), ed.paste());
+      else if (k === 'a') (e.preventDefault(), ed.setTool('select'), ed.selectAll());
+      return;
+    }
+    if (e.altKey) return;
+    if (k === 'escape') return ed.deselect();
+    if (k === 'delete' || k === 'backspace') return ed.deleteSelection();
+    if (k === 'r') return ed.rotateSelection();
     const tool = TOOLS.find((x) => x.key === k);
     if (tool) ed.setTool(tool.id);
     else if (k === 'x') ((ed.mirrorX = !ed.mirrorX), ed.emit('settings'));
