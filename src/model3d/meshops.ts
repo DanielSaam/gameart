@@ -462,3 +462,11 @@ export function collapseEdges(mesh: MeshData, edges: Iterable<string>): void {
   for (const [r, g] of groups) if (g.length > 1) mesh.verts[r] = centroid(g.map((i) => mesh.verts[i]));
   remapVerts(mesh, mesh.verts.map((_, i) => find(i)));
 }
+
+/** Gives open faces a thickness: a flipped back side stays in place, the faces are extruded by `thickness`. */
+export function solidify(mesh: MeshData, thickness: number): void {
+  const faces = [...mesh.faces.keys()];
+  const backs = mesh.faces.map((f) => ({ v: [...f.v].reverse(), uv: [...f.uv].reverse(), m: f.m }));
+  extrudeFaces(mesh, faces, thickness);
+  mesh.faces.push(...backs);
+}

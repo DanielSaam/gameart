@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ModelEditor } from './editor';
+import { Euler, Vector3 } from 'three';
+import { ModelEditor, toParentSpace } from './editor';
+import { meshBounds } from './meshops';
 import { createModelDoc, deserializeModel, serializeModel } from './model';
 
 describe('ModelEditor', () => {
@@ -80,5 +82,34 @@ describe('ModelEditor', () => {
     ed.tapFace(0);
     ed.separate();
     expect(ed.doc.objects).toHaveLength(2);
+  });
+
+  it('matches Three.js rotation and scale when converting to parent space', () => {
+    const o = { rotation: [0.3, -1.1, 2.2] as [number, number, number], scale: [2, 0.5, 1.5] as [number, number, number] };
+    const v = new Vector3(0.4, -0.7, 1.2).multiply(new Vector3(...o.scale)).applyEuler(new Euler(...o.rotation));
+    const mine = toParentSpace(o, [0.4, -0.7, 1.2]);
+    expect(mine[0]).toBeCloseTo(v.x);
+    expect(mine[1]).toBeCloseTo(v.y);
+    expect(mine[2]).toBeCloseTo(v.z);
+  });
+
+  it('gives a separated part its own centered origin and lets a flat part get thickness', () => {
+    const ed = new ModelEditor(createModelDoc());
+    ed.addPrimitive('cube');
+    ed.setDimension(0, 2); // scaled cube, origin at its center (y = 0.5)
+    ed.setMode('face');
+    const top = ed.selected!.mesh.faces.findIndex((f) => f.v.every((v) => ed.selected!.mesh.verts[v][1] > 0.4));
+    ed.tapFace(top);
+    ed.separate();
+    const part = ed.selected!;
+    expect(part.position[1]).toBeCloseTo(1); // top face of the 1 m cube standing on the ground
+    const b = meshBounds(part.mesh);
+    expect(b.min[1]).toBeCloseTo(0);
+    expect(b.max[0]).toBeCloseTo(0.5);
+    expect(ed.dimensions()[1]).toBeCloseTo(0);
+    ed.setDimension(1, 0.25);
+    expect(ed.dimensions()[1]).toBeCloseTo(0.25);
+    expect(part.mesh.faces).toHaveLength(6);
+    expect(meshBounds(part.mesh).min[1]).toBeCloseTo(0); // grows upward
   });
 });
