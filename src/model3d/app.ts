@@ -60,14 +60,15 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
     undoBtn,
     redoBtn,
     iconBtn('fit', 'Auswahl einpassen (F)', () => view.frame()),
-    iconBtn('layers', 'Objekte', () => root.classList.toggle('side-open')),
+    iconBtn('layers', 'Objekte', () => toggleSide()),
   );
   const side = h(
     'aside',
     { class: 'side' },
+    h('div', { class: 'side-top' }, h('strong', {}, 'Eigenschaften'), h('div', { class: 'grow' }), h('button', { class: 'icon-btn side-close', 'aria-label': 'Eigenschaften schließen', onclick: () => toggleSide(false) }, '✕')),
+    transformEl,
     h('div', { class: 'panel-head' }, h('h3', {}, 'Objekte'), iconBtn('plus', 'Objekt hinzufügen', () => addPrimitiveDialog(ed))),
     objectsEl,
-    transformEl,
   );
   const viewBtns = h(
     'div',
@@ -96,6 +97,10 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
   root.classList.add('model-app');
   root.replaceChildren(topbar, h('main', { class: 'workspace' }, h('div', { class: 'stage' }, canvas, viewBtns, status), side), bottom);
   const view = new Viewport(ed, canvas);
+  function toggleSide(open = !root.classList.contains('side-open')) {
+    root.classList.toggle('side-open', open);
+    renderTools();
+  }
   const workspace = root.querySelector('.workspace')!;
 
   /* ---------- UV editor ---------- */
@@ -134,6 +139,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
     const toggle = (name: string, label: string, on: boolean, fn: () => void) =>
       iconBtn(name, label, () => (fn(), ed.emit('settings')), { class: 'icon-btn toggle' + (on ? ' active' : ''), 'aria-pressed': String(on) });
     toggles.replaceChildren(
+      h('button', { class: 'chip values-btn' + (root.classList.contains('side-open') ? ' active' : ''), title: 'Werte eingeben: Position, Drehung, Größe (N)', onclick: () => toggleSide() }, 'Werte'),
       toggle('magnet', 'Einrasten (12,5 cm / 15°)', ed.snap, () => (ed.snap = !ed.snap)),
       ed.mode === 'object' ? '' : toggle('multi', 'Mehrfachauswahl', ed.multi, () => (ed.multi = !ed.multi)),
     );
@@ -224,32 +230,53 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
 
   function renderTransform() {
     const o = ed.selected;
-    if (!o) return transformEl.replaceChildren();
-    const deg = (r: number) => Math.round((r * 180) / Math.PI * 10) / 10;
+    if (!o) return transformEl.replaceChildren(h('p', { class: 'hint' }, 'Wähle ein Objekt aus, um Werte einzugeben.'));
+    const deg = (r: number) => Math.round(((r * 180) / Math.PI) * 10) / 10;
     const round = (v: number) => Math.round(v * 1000) / 1000;
-    const row = (label: string, vals: Vec3, conv: (v: number) => number, back: (v: number) => number, key: 'position' | 'rotation' | 'scale') =>
+    const row = (label: string, vals: Vec3, step: string, onSet: (axis: number, value: number) => void) =>
       h(
         'div',
         { class: 'vec-row' },
         h('span', {}, label),
         ...vals.map((v, i) => {
-          const input = h('input', { type: 'number', step: key === 'rotation' ? '15' : '0.125', value: String(conv(v)), inputmode: 'decimal', class: `axis-${'xyz'[i]}` });
+          const input = h('input', { type: 'number', step, value: String(round(v)), inputmode: 'decimal', class: `axis-${'xyz'[i]}`, title: 'XYZ'[i] });
           input.addEventListener('change', () => {
-            const next = [...o[key]] as Vec3;
-            next[i] = back(+input.value || 0);
-            ed.updateObject(o.id, { [key]: next });
+            const n = parseFloat(input.value.replace(',', '.'));
+            if (Number.isFinite(n)) onSet(i, n);
+            else input.value = String(round(v));
           });
+          input.addEventListener('focus', () => input.select());
           return input;
         }),
       );
-    transformEl.replaceChildren(
-      h('div', { class: 'panel-head' }, h('h3', {}, 'Transformation')),
-      row('Pos.', o.position, round, (v) => v, 'position'),
-      row('Rot.°', o.rotation, deg, (v) => (v * Math.PI) / 180, 'rotation'),
-      row('Größe', o.scale, round, (v) => v, 'scale'),
+    const setVec = (key: 'position' | 'rotation' | 'scale', conv: (v: number) => number = (v) => v) => (axis: number, value: number) => {
+      const next = [...o[key]] as Vec3;
+      next[axis] = conv(value);
+      ed.updateObject(o.id, { [key]: next });
+    };
+    const parts: (HTMLElement | string)[] = [
+      h('div', { class: 'panel-head' }, h('h3', {}, 'Objekt'), h('small', { class: 'axis-legend' }, h('b', { class: 'x' }, 'X'), h('b', { class: 'y' }, 'Y'), h('b', { class: 'z' }, 'Z'))),
+      row('Position', o.position, '0.125', setVec('position')),
+      row('Drehung °', o.rotation.map(deg) as Vec3, '15', setVec('rotation', (v) => (v * Math.PI) / 180)),
+      row('Skalierung', o.scale, '0.125', setVec('scale')),
+      row('Maße (m)', ed.dimensions(), '0.125', (axis, v) => ed.setDimension(axis, v)),
+    ];
+    const b = ed.mode !== 'object' ? ed.selectionBounds() : null;
+    if (b) {
+      const center = [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2) as Vec3;
+      const size = [0, 1, 2].map((i) => b.max[i] - b.min[i]) as Vec3;
+      parts.push(
+        h('div', { class: 'panel-head' }, h('h3', {}, ed.mode === 'face' ? 'Auswahl (Flächen)' : 'Auswahl (Punkte)')),
+        row('Mitte', center, '0.125', (axis, v) => ed.setSelectionCenter(axis, v)),
+        row('Größe (m)', size, '0.125', (axis, v) => ed.setSelectionSize(axis, v)),
+        h('small', { class: 'hint' }, 'Werte der Auswahl gelten im Objekt (lokal), ohne Skalierung des Objekts.'),
+      );
+    } else if (ed.mode !== 'object') parts.push(h('p', { class: 'hint' }, 'Punkte oder Flächen antippen, um deren Mitte und Größe einzugeben.'));
+    parts.push(
       h('small', { class: 'hint' }, `${o.mesh.verts.length} Punkte · ${o.mesh.faces.length} Flächen`),
       h('button', { onclick: () => ed.originToBottom() }, 'Ursprung unten mittig'),
     );
+    transformEl.replaceChildren(...parts);
   }
 
   function renderStatus() {
@@ -339,7 +366,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
             { class: 'hint' },
             'Gesten: ein Finger dreht die Ansicht, zwei Finger verschieben und zoomen. Antippen wählt aus, die farbigen Pfeile/Ringe verschieben, drehen und skalieren. ',
             'Modi: Objekt (ganze Teile), Punkte (Ecken), Flächen (extrudieren, einrücken, Material zuweisen). Im UV-Editor legst du Flächen gezielt auf Pixel der Textur, z. B. mit „Bereich“ auf eine Kachel. Material-Farbe antippen weist sie der Auswahl zu, lange drücken bearbeitet sie. ',
-            'Tasten: 1/2/3 Modus, G/R/S Werkzeug, E Extrudieren, I Einrücken, U UV-Editor, A Alle, F Einpassen, Entf Löschen, Strg+D Duplizieren, Strg+Z / Strg+Y.',
+            '„Werte“ öffnet die Zahlenfelder für Position, Drehung, Skalierung und Maße (wie Blenders N-Panel). Tasten: N Werte, 1/2/3 Modus, G/R/S Werkzeug, E Extrudieren, I Einrücken, U UV-Editor, A Alle, F Einpassen, Entf Löschen, Strg+D Duplizieren, Strg+Z / Strg+Y.',
           ),
         ),
       ];
@@ -366,6 +393,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
     else if (k === 'a') ed.selectAll();
     else if (k === 'f') view.frame();
     else if (k === 'u') toggleUv();
+    else if (k === 'n') toggleSide();
     else if (k === 'delete' || k === 'backspace') ed.deleteSelection();
     else if (k === 'shift') ((ed.multi = true), ed.emit('settings'));
   });

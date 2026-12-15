@@ -16,3 +16,23 @@
   .model-app.uv-open .uv-panel { flex: 0 0 min(460px, 45vw); border-top: 0; border-left: 1px solid var(--line); }
   .model-app.uv-open .side { display: none; }
 }
+
+/* properties panel ("Werte", like Blender's N panel) */
+.model-app .side { gap: 8px; }
+.model-app .transform { margin-top: 0; }
+.side-top { display: flex; align-items: center; gap: 6px; }
+.values-btn { min-height: 36px; font-weight: 600; }
+.axis-legend { display: flex; gap: 0; width: calc(100% - 52px); justify-content: space-around; font-size: 12px; }
+.axis-legend .x { color: #e07070; } .axis-legend .y { color: #7cc35a; } .axis-legend .z { color: #6aa2ee; }
+.model-app .vec-row { grid-template-columns: 64px 1fr 1fr 1fr; }
+.model-app .vec-row input { min-height: 40px; font-size: 15px; }
+@media (min-width: 721px) {
+  .side-close, .values-btn { display: none; }
+}
+@media (max-width: 720px) {
+  /* on phones the panel slides up from the bottom, so the model stays visible above it */
+  .model-app .side { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 62%; transform: translateY(105%); border-left: 0; border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; box-shadow: 0 -8px 24px #0008; }
+  .model-app .workspace { overflow: hidden; }
+  .model-app .side { visibility: hidden; transition: transform 0.2s, visibility 0.2s; }
+  .model-app.side-open .side { transform: none; visibility: visible; }
+}

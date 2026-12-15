@@ -284,6 +284,59 @@ export class ModelEditor extends EventTarget {
     });
   }
 
+  /* ---------- numeric input ---------- */
+  /** Object size in meters (geometry bounds × scale). */
+  dimensions(): Vec3 {
+    const o = this.selected;
+    if (!o || !o.mesh.verts.length) return [0, 0, 0];
+    const { min, max } = ops.meshBounds(o.mesh);
+    return [0, 1, 2].map((i) => (max[i] - min[i]) * Math.abs(o.scale[i])) as Vec3;
+  }
+
+  setDimension(axis: number, meters: number): void {
+    const o = this.selected;
+    if (!o) return;
+    const { min, max } = ops.meshBounds(o.mesh);
+    const size = max[axis] - min[axis];
+    if (size < 1e-9 || !(meters > 0)) return this.notice('Maß muss größer als 0 sein.');
+    const scale = [...o.scale] as Vec3;
+    scale[axis] = (meters / size) * Math.sign(o.scale[axis] || 1);
+    this.updateObject(o.id, { scale });
+  }
+
+  /** Bounds of the selected vertices in object space. */
+  selectionBounds(): { min: Vec3; max: Vec3 } | null {
+    const o = this.selected;
+    const vs = [...this.selectedVerts()];
+    if (!o || !vs.length) return null;
+    return ops.meshBounds({ verts: vs.map((v) => o.mesh.verts[v]), faces: [] });
+  }
+
+  /** Moves the selection so its center lies at `value` on the axis. */
+  setSelectionCenter(axis: number, value: number): void {
+    const o = this.selected;
+    const b = this.selectionBounds();
+    if (!o || !b) return;
+    const d = value - (b.min[axis] + b.max[axis]) / 2;
+    this.change(() => {
+      for (const v of this.selectedVerts()) o.mesh.verts[v][axis] += d;
+    });
+  }
+
+  /** Stretches the selection along an axis (around its center) to `size`. */
+  setSelectionSize(axis: number, size: number): void {
+    const o = this.selected;
+    const b = this.selectionBounds();
+    if (!o || !b) return;
+    const cur = b.max[axis] - b.min[axis];
+    if (cur < 1e-9 || !(size >= 0)) return this.notice('Die Auswahl ist auf dieser Achse flach.');
+    const c = (b.min[axis] + b.max[axis]) / 2;
+    const k = size / cur;
+    this.change(() => {
+      for (const v of this.selectedVerts()) o.mesh.verts[v][axis] = c + (o.mesh.verts[v][axis] - c) * k;
+    });
+  }
+
   /* ---------- edit operations ---------- */
   private needFaces(): number[] {
     if (this.mode !== 'face' || !this.selFaces.size) throw new Error('Erst Flächen auswählen (Flächen-Modus).');
