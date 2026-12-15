@@ -47,4 +47,22 @@ describe('ModelEditor', () => {
     expect(back).toEqual(ed.doc);
     expect(() => deserializeModel('{"format":"x"}')).toThrow();
   });
+
+  it('sets object dimensions and selection center/size numerically', () => {
+    const ed = new ModelEditor(createModelDoc());
+    ed.addPrimitive('cube');
+    ed.setDimension(0, 3);
+    expect(ed.selected!.scale[0]).toBeCloseTo(3);
+    expect(ed.dimensions()[0]).toBeCloseTo(3);
+    ed.setMode('vertex');
+    ed.selectAll();
+    ed.setSelectionCenter(1, 2);
+    const b = ed.selectionBounds()!;
+    expect((b.min[1] + b.max[1]) / 2).toBeCloseTo(2);
+    ed.setSelectionSize(2, 0.5);
+    const b2 = ed.selectionBounds()!;
+    expect(b2.max[2] - b2.min[2]).toBeCloseTo(0.5);
+    ed.undo();
+    expect(ed.selectionBounds()!.max[2] - ed.selectionBounds()!.min[2]).toBeCloseTo(1);
+  });
 });
