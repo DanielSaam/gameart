@@ -1,12 +1,13 @@
 import { uid } from '../shared/ids';
 import * as ops from './meshops';
-import { cloneMesh, createMaterial, createObject, DEFAULT_COLORS, type Material3D, type ModelDoc, type ModelObject, type Vec3 } from './model';
+import { cloneMesh, createMaterial, createObject, DEFAULT_COLORS, type Material3D, type MeshData, type ModelDoc, type ModelObject, type Vec3 } from './model';
 import { createPrimitive, PRIMITIVES, type PrimitiveKind } from './primitives';
 
 export type Mode = 'object' | 'vertex' | 'face';
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
 /** geometry = meshes/transforms changed, structure = objects/materials list, selection, settings = UI toggles */
-export type ChangeKind = 'geometry' | 'structure' | 'selection' | 'settings';
+/** preview = live update during a drag (not saved, no history entry yet) */
+export type ChangeKind = 'geometry' | 'structure' | 'selection' | 'settings' | 'preview';
 
 const HISTORY_LIMIT = 60;
 
@@ -354,6 +355,32 @@ export class ModelEditor extends EventTarget {
     const o = this.selected;
     if (!o) return;
     this.change(() => ops.boxUV(o.mesh, this.mode === 'face' && this.selFaces.size ? this.selFaces : o.mesh.faces.keys()));
+  }
+
+  /* ---------- UVs ---------- */
+  /** Faces the UV editor works on: the selected faces, or the whole object. */
+  uvFaces(): number[] {
+    const o = this.selected;
+    if (!o) return [];
+    return this.mode === 'face' && this.selFaces.size ? [...this.selFaces] : [...o.mesh.faces.keys()];
+  }
+
+  /** Material shown behind the UVs (the one of the first edited face). */
+  uvMaterial(): Material3D | undefined {
+    const o = this.selected;
+    const f = o?.mesh.faces[this.uvFaces()[0]];
+    return this.doc.materials.find((m) => m.id === f?.m);
+  }
+
+  /** One undoable UV operation on the edited faces. */
+  uvOp(fn: (mesh: MeshData, faces: number[]) => void): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      const faces = this.uvFaces();
+      if (!faces.length) throw new Error('Keine Flächen.');
+      fn(o.mesh, faces);
+    });
   }
 
   /* ---------- materials ---------- */

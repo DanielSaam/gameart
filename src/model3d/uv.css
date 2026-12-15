@@ -1,0 +1,18 @@
+/* UV editor panel (lives next to / below the 3D view) */
+.uv-panel { display: flex; flex-direction: column; gap: 4px; background: var(--bg2); border-top: 1px solid var(--line); padding: 4px 6px 6px; min-height: 0; }
+.uv-head { display: flex; align-items: center; gap: 8px; padding-left: 4px; }
+.uv-info { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.uv-stage { flex: 1; position: relative; min-height: 120px; background: #141419; border-radius: 8px; overflow: hidden; }
+.uv-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+.uv-tools { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; }
+.uv-actions { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.uv-act { flex: none; min-height: 40px; padding: 0 10px; font-size: 13px; }
+.uv-hint { margin: 0; font-size: 12px; }
+.model-app.uv-open .workspace { flex-direction: column; }
+.model-app.uv-open .uv-panel { flex: 0 0 56%; }
+.model-app.uv-open .view-btns { display: none; }
+@media (min-width: 721px) {
+  .model-app.uv-open .workspace { flex-direction: row; }
+  .model-app.uv-open .uv-panel { flex: 0 0 min(460px, 45vw); border-top: 0; border-left: 1px solid var(--line); }
+  .model-app.uv-open .side { display: none; }
+}

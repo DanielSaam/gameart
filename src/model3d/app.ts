@@ -6,6 +6,7 @@ import { ModelEditor, type ChangeKind, type GizmoMode, type Mode } from './edito
 import { createModelDoc, createObject, type ModelDoc, type Vec3 } from './model';
 import { createPrimitive } from './primitives';
 import { loadLastModel, saveModel } from './storage';
+import { UvPanel } from './uvpanel';
 import { Viewport } from './viewport';
 
 const MODES: { id: Mode; label: string; icon: string; key: string }[] = [
@@ -95,6 +96,24 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
   root.classList.add('model-app');
   root.replaceChildren(topbar, h('main', { class: 'workspace' }, h('div', { class: 'stage' }, canvas, viewBtns, status), side), bottom);
   const view = new Viewport(ed, canvas);
+  const workspace = root.querySelector('.workspace')!;
+
+  /* ---------- UV editor ---------- */
+  let uvPanel: UvPanel | null = null;
+  function toggleUv(open = !uvPanel) {
+    if (open && !uvPanel) {
+      if (!ed.selected) return toast('Erst ein Objekt auswählen.');
+      uvPanel = new UvPanel(ed, () => toggleUv(false));
+      workspace.insertBefore(uvPanel.el, workspace.querySelector('.side'));
+      root.classList.add('uv-open');
+      if (ed.mode === 'vertex') ed.setMode('face');
+    } else if (!open && uvPanel) {
+      uvPanel.destroy();
+      uvPanel = null;
+      root.classList.remove('uv-open');
+    }
+    renderActions();
+  }
 
   /* ---------- panels ---------- */
   function renderTop() {
@@ -129,6 +148,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
         actBtn('plus', 'Hinzufügen', () => addPrimitiveDialog(ed), { class: 'act primary-act' }),
         actBtn('copy', 'Duplizieren', () => ed.duplicateObject(), { disabled: !hasObj }),
         actBtn('mirror', 'Spiegeln', () => ed.mirrorObject(), { disabled: !hasObj }),
+        actBtn('uv', 'UV-Editor', () => toggleUv(), { disabled: !hasObj, class: 'act' + (uvPanel ? ' primary-act' : '') }),
         actBtn('trash', 'Löschen', () => ed.deleteObject(), { disabled: !hasObj }),
       ];
     else if (ed.mode === 'vertex')
@@ -145,7 +165,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
         actBtn('inset', 'Einrücken', () => ed.inset(0.25), { disabled: !sel }),
         actBtn('subdivide', 'Teilen', () => ed.subdivide(), { disabled: !sel }),
         actBtn('flip', 'Umdrehen', () => ed.flip()),
-        actBtn('uv', 'UV neu', () => ed.boxUV()),
+        actBtn('uv', 'UV-Editor', () => toggleUv(), { class: 'act' + (uvPanel ? ' primary-act' : '') }),
         actBtn('trash', 'Löschen', () => ed.deleteSelection(), { disabled: !sel }),
       ];
     actions.replaceChildren(...items);
@@ -252,6 +272,10 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
       renderTransform();
       return;
     }
+    if (kind === 'preview') {
+      view.sync();
+      return;
+    }
     if (kind === 'settings') {
       view.sync();
       renderTools();
@@ -314,8 +338,8 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
             'p',
             { class: 'hint' },
             'Gesten: ein Finger dreht die Ansicht, zwei Finger verschieben und zoomen. Antippen wählt aus, die farbigen Pfeile/Ringe verschieben, drehen und skalieren. ',
-            'Modi: Objekt (ganze Teile), Punkte (Ecken), Flächen (extrudieren, einrücken, Material zuweisen). Material-Farbe antippen weist sie der Auswahl zu, lange drücken bearbeitet sie. ',
-            'Tasten: 1/2/3 Modus, G/R/S Werkzeug, E Extrudieren, I Einrücken, A Alle, F Einpassen, Entf Löschen, Strg+D Duplizieren, Strg+Z / Strg+Y.',
+            'Modi: Objekt (ganze Teile), Punkte (Ecken), Flächen (extrudieren, einrücken, Material zuweisen). Im UV-Editor legst du Flächen gezielt auf Pixel der Textur, z. B. mit „Bereich“ auf eine Kachel. Material-Farbe antippen weist sie der Auswahl zu, lange drücken bearbeitet sie. ',
+            'Tasten: 1/2/3 Modus, G/R/S Werkzeug, E Extrudieren, I Einrücken, U UV-Editor, A Alle, F Einpassen, Entf Löschen, Strg+D Duplizieren, Strg+Z / Strg+Y.',
           ),
         ),
       ];
@@ -341,6 +365,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
     else if (k === 'i') ed.inset(0.25);
     else if (k === 'a') ed.selectAll();
     else if (k === 'f') view.frame();
+    else if (k === 'u') toggleUv();
     else if (k === 'delete' || k === 'backspace') ed.deleteSelection();
     else if (k === 'shift') ((ed.multi = true), ed.emit('settings'));
   });
