@@ -7,7 +7,7 @@ import { compositeFrame, surfaceToCanvas } from './export';
 import { exportDialog, newDocDialog, openFile, paletteDialog, projectsDialog, resizeDialog, saveProjectFile } from './dialogs';
 import { PALETTE_PRESETS, presetToPixels } from './palettes';
 import { scaleNearest } from './raster';
-import { loadLastProject, requestPersistence, saveProject } from './storage';
+import { loadLastProject, requestPersistence, saveProject, type LoadedProject } from './storage';
 import { CanvasView } from './view';
 
 const TOOLS: { id: Tool; label: string; key: string }[] = [
@@ -25,8 +25,9 @@ function iconBtn(name: string, label: string, onclick: () => void, extra: Record
 }
 
 export async function mountPixelApp(root: HTMLElement): Promise<void> {
-  const initial = (await loadLastProject().catch(() => undefined)) ?? createDoc({ name: 'Sprite', width: 32, height: 32, palette: presetToPixels(PALETTE_PRESETS[0]) });
-  const ed = new Editor(initial);
+  const last = await loadLastProject().catch(() => undefined);
+  const ed = new Editor(last?.doc ?? createDoc({ name: 'Sprite', width: 32, height: 32, palette: presetToPixels(PALETTE_PRESETS[0]) }));
+  if (last) ed.load(last.doc, last.history);
   requestPersistence();
 
   /* ---------- layout ---------- */
@@ -264,19 +265,20 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
     clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => {
       if (ed.isStroking) return scheduleSave();
-      saveProject(ed.doc).catch((err) => toast('Speichern fehlgeschlagen: ' + (err as Error).message));
+      saveProject(ed.doc, ed.history).catch((err) => toast('Speichern fehlgeschlagen: ' + (err as Error).message));
     }, 700);
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') saveProject(ed.doc).catch(() => {});
+    if (document.visibilityState === 'hidden') saveProject(ed.doc, ed.history).catch(() => {});
   });
 
   /* ---------- menu ---------- */
-  async function replaceDoc(doc: PixelDoc | null) {
-    if (!doc) return;
+  async function replaceDoc(next: PixelDoc | LoadedProject | null) {
+    if (!next) return;
+    const { doc, history } = 'doc' in next ? next : { doc: next, history: undefined };
     togglePlay(false);
-    await saveProject(ed.doc).catch(() => {});
-    ed.load(doc);
+    await saveProject(ed.doc, ed.history).catch(() => {});
+    ed.load(doc, history);
     view.fit();
     scheduleSave();
   }
