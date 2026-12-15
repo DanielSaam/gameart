@@ -7,14 +7,16 @@ const base = process.env.BASE_PATH ?? '/';
 
 export default defineConfig({
   base,
+  // Three.js lives in the lazily loaded 3D chunk
+  build: { chunkSizeWarningLimit: 900 },
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icons/icon.svg'],
       manifest: {
-        name: 'Gameart – Pixelart für Godot',
+        name: 'Gameart – Pixelart & 3D für Godot',
         short_name: 'Gameart',
-        description: 'Pixelart und Sprite-Animationen unterwegs erstellen und für Godot exportieren.',
+        description: 'Pixelart, Sprite-Animationen und Low-Poly-3D-Modelle unterwegs erstellen und für Godot exportieren.',
         lang: 'de',
         theme_color: '#1b1b24',
         background_color: '#1b1b24',

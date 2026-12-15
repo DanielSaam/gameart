@@ -1,0 +1,402 @@
+import { uid } from '../shared/ids';
+import * as ops from './meshops';
+import { cloneMesh, createMaterial, createObject, DEFAULT_COLORS, type Material3D, type ModelDoc, type ModelObject, type Vec3 } from './model';
+import { createPrimitive, PRIMITIVES, type PrimitiveKind } from './primitives';
+
+export type Mode = 'object' | 'vertex' | 'face';
+export type GizmoMode = 'translate' | 'rotate' | 'scale';
+/** geometry = meshes/transforms changed, structure = objects/materials list, selection, settings = UI toggles */
+export type ChangeKind = 'geometry' | 'structure' | 'selection' | 'settings';
+
+const HISTORY_LIMIT = 60;
+
+/**
+ * Document + selection state of the 3D modeler, free of Three.js so it can be
+ * unit tested. Every mutation goes through change() which records undo history.
+ */
+export class ModelEditor extends EventTarget {
+  doc: ModelDoc;
+  mode: Mode = 'object';
+  gizmo: GizmoMode = 'translate';
+  snap = true;
+  /** Taps add to / remove from the selection instead of replacing it. */
+  multi = false;
+  selectedId: string | null = null;
+  /** In vertex mode: tap order matters for "Fläche füllen". */
+  selVerts: number[] = [];
+  selFaces = new Set<number>();
+  materialId: string;
+
+  private undoStack: string[] = [];
+  private redoStack: string[] = [];
+  private pending: string | null = null;
+
+  constructor(doc: ModelDoc) {
+    super();
+    this.doc = doc;
+    this.materialId = doc.materials[0].id;
+    this.selectedId = doc.objects[0]?.id ?? null;
+  }
+
+  emit(kind: ChangeKind): void {
+    this.dispatchEvent(new CustomEvent<ChangeKind>('change', { detail: kind }));
+  }
+  notice(msg: string): void {
+    this.dispatchEvent(new CustomEvent<string>('notice', { detail: msg }));
+  }
+
+  get selected(): ModelObject | undefined {
+    return this.doc.objects.find((o) => o.id === this.selectedId);
+  }
+  get canUndo() {
+    return this.undoStack.length > 0;
+  }
+  get canRedo() {
+    return this.redoStack.length > 0;
+  }
+  get snapStep() {
+    return { move: 0.125, rotate: Math.PI / 12, scale: 0.125 };
+  }
+
+  /* ---------- history ---------- */
+  private snapshot(): string {
+    return JSON.stringify(this.doc);
+  }
+  private push(state: string) {
+    this.undoStack.push(state);
+    if (this.undoStack.length > HISTORY_LIMIT) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+  /** Runs a mutation with undo support. */
+  change(fn: () => void, kind: ChangeKind = 'geometry'): void {
+    const before = this.snapshot();
+    try {
+      fn();
+    } catch (e) {
+      this.doc = JSON.parse(before);
+      this.notice((e as Error).message);
+      return;
+    }
+    this.push(before);
+    this.emit(kind);
+  }
+  /** For interactive drags: beginChange() on press, endChange() on release. */
+  beginChange(): void {
+    this.pending = this.snapshot();
+  }
+  endChange(): void {
+    if (this.pending === null) return;
+    if (this.pending !== this.snapshot()) this.push(this.pending);
+    this.pending = null;
+    this.emit('geometry');
+  }
+  undo(): void {
+    const s = this.undoStack.pop();
+    if (!s) return;
+    this.redoStack.push(this.snapshot());
+    this.restore(s);
+  }
+  redo(): void {
+    const s = this.redoStack.pop();
+    if (!s) return;
+    this.undoStack.push(this.snapshot());
+    this.restore(s);
+  }
+  private restore(s: string) {
+    this.doc = JSON.parse(s);
+    if (!this.selected) this.selectedId = null;
+    if (!this.doc.materials.some((m) => m.id === this.materialId)) this.materialId = this.doc.materials[0].id;
+    this.validateSelection();
+    this.emit('structure');
+  }
+
+  load(doc: ModelDoc): void {
+    this.doc = doc;
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+    this.selectedId = doc.objects[0]?.id ?? null;
+    this.materialId = doc.materials[0].id;
+    this.mode = 'object';
+    this.clearSelection(false);
+    this.emit('structure');
+  }
+
+  rename(name: string): void {
+    this.change(() => (this.doc.name = name), 'structure');
+  }
+
+  /* ---------- selection ---------- */
+  private validateSelection() {
+    const o = this.selected;
+    if (!o) {
+      this.selVerts = [];
+      this.selFaces.clear();
+      if (this.mode !== 'object') this.mode = 'object';
+      return;
+    }
+    this.selVerts = this.selVerts.filter((v) => v < o.mesh.verts.length);
+    for (const f of this.selFaces) if (f >= o.mesh.faces.length) this.selFaces.delete(f);
+  }
+
+  clearSelection(emit = true): void {
+    this.selVerts = [];
+    this.selFaces.clear();
+    if (emit) this.emit('selection');
+  }
+
+  setMode(mode: Mode): void {
+    if (mode !== 'object' && !this.selected) {
+      this.notice('Erst ein Objekt auswählen.');
+      return;
+    }
+    // carry the selection over between vertex and face mode where it makes sense
+    if (mode === 'vertex' && this.mode === 'face') this.selVerts = [...this.selectedVerts()];
+    else if (mode === 'face' && this.mode === 'vertex' && this.selected) {
+      const vs = new Set(this.selVerts);
+      this.selFaces = new Set(this.selected.mesh.faces.flatMap((f, i) => (f.v.every((v) => vs.has(v)) ? [i] : [])));
+    } else this.clearSelection(false);
+    this.mode = mode;
+    this.emit('settings');
+  }
+
+  selectObject(id: string | null): void {
+    if (id === this.selectedId) return;
+    this.selectedId = id;
+    this.clearSelection(false);
+    if (!id) this.mode = 'object';
+    this.emit('selection');
+  }
+
+  tapVertex(v: number | null): void {
+    if (v === null) {
+      if (!this.multi) this.clearSelection();
+      return;
+    }
+    const i = this.selVerts.indexOf(v);
+    if (this.multi) {
+      if (i >= 0) this.selVerts.splice(i, 1);
+      else this.selVerts.push(v);
+    } else this.selVerts = i >= 0 && this.selVerts.length === 1 ? [] : [v];
+    this.emit('selection');
+  }
+
+  tapFace(f: number | null): void {
+    if (f === null) {
+      if (!this.multi) this.clearSelection();
+      return;
+    }
+    if (this.multi) {
+      if (this.selFaces.has(f)) this.selFaces.delete(f);
+      else this.selFaces.add(f);
+    } else this.selFaces = this.selFaces.has(f) && this.selFaces.size === 1 ? new Set() : new Set([f]);
+    this.emit('selection');
+  }
+
+  selectAll(): void {
+    const o = this.selected;
+    if (!o) return;
+    if (this.mode === 'vertex') this.selVerts = this.selVerts.length === o.mesh.verts.length ? [] : [...o.mesh.verts.keys()];
+    else if (this.mode === 'face') this.selFaces = this.selFaces.size === o.mesh.faces.length ? new Set() : new Set(o.mesh.faces.keys());
+    this.emit('selection');
+  }
+
+  /** Vertices affected by a transform in the current edit mode. */
+  selectedVerts(): Set<number> {
+    const o = this.selected;
+    if (!o) return new Set();
+    if (this.mode === 'face') return ops.facesToVerts(o.mesh, this.selFaces);
+    return new Set(this.selVerts);
+  }
+
+  hasEditSelection(): boolean {
+    return this.mode === 'face' ? this.selFaces.size > 0 : this.selVerts.length > 0;
+  }
+
+  /* ---------- objects ---------- */
+  addPrimitive(kind: PrimitiveKind, segments?: number): void {
+    const label = PRIMITIVES.find((p) => p.kind === kind)?.label ?? kind;
+    const mesh = createPrimitive(kind, this.materialId, segments);
+    const { min } = ops.meshBounds(mesh);
+    const count = this.doc.objects.filter((o) => o.name.startsWith(label)).length;
+    const obj = createObject(count ? `${label} ${count + 1}` : label, mesh, [0, kind === 'plane' ? 0 : -min[1], 0]);
+    this.change(() => {
+      this.doc.objects.push(obj);
+      this.selectedId = obj.id;
+      this.mode = 'object';
+      this.clearSelection(false);
+    }, 'structure');
+  }
+
+  duplicateObject(): void {
+    const o = this.selected;
+    if (!o) return;
+    const copy: ModelObject = { ...structuredClone(o), id: uid('o'), name: o.name + ' Kopie', mesh: cloneMesh(o.mesh) };
+    copy.position = [o.position[0] + 1, o.position[1], o.position[2]];
+    this.change(() => {
+      this.doc.objects.push(copy);
+      this.selectedId = copy.id;
+    }, 'structure');
+  }
+
+  /** Mirrored copy along X (handy for symmetric parts). */
+  mirrorObject(): void {
+    const o = this.selected;
+    if (!o) return;
+    const mesh = cloneMesh(o.mesh);
+    for (const v of mesh.verts) v[0] = -v[0];
+    ops.flipFaces(mesh, mesh.faces.keys());
+    const copy: ModelObject = { ...structuredClone(o), id: uid('o'), name: o.name + ' gespiegelt', mesh };
+    copy.position = [-o.position[0], o.position[1], o.position[2]];
+    copy.rotation = [o.rotation[0], -o.rotation[1], -o.rotation[2]];
+    this.change(() => {
+      this.doc.objects.push(copy);
+      this.selectedId = copy.id;
+    }, 'structure');
+  }
+
+  deleteObject(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      this.doc.objects = this.doc.objects.filter((x) => x !== o);
+      this.selectedId = null;
+      this.mode = 'object';
+      this.clearSelection(false);
+    }, 'structure');
+  }
+
+  updateObject(id: string, patch: Partial<Pick<ModelObject, 'name' | 'visible' | 'position' | 'rotation' | 'scale'>>): void {
+    const kind: ChangeKind = 'name' in patch || 'visible' in patch ? 'structure' : 'geometry';
+    this.change(() => Object.assign(this.doc.objects.find((o) => o.id === id)!, patch), kind);
+  }
+
+  /** Moves the object origin to the center of its geometry's bottom (good pivot for Godot props). */
+  originToBottom(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      const { min, max } = ops.meshBounds(o.mesh);
+      const c: Vec3 = [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2];
+      for (const v of o.mesh.verts) for (let i = 0; i < 3; i++) v[i] -= c[i];
+      // keep the world position (only exact without rotation/scale; good enough otherwise)
+      for (let i = 0; i < 3; i++) o.position[i] += c[i] * o.scale[i];
+    });
+  }
+
+  /* ---------- edit operations ---------- */
+  private needFaces(): number[] {
+    if (this.mode !== 'face' || !this.selFaces.size) throw new Error('Erst Flächen auswählen (Flächen-Modus).');
+    return [...this.selFaces];
+  }
+
+  extrude(distance = 0.25): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => ops.extrudeFaces(o.mesh, this.needFaces(), distance));
+  }
+
+  inset(amount = 0.25): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => ops.insetFaces(o.mesh, this.needFaces(), amount));
+  }
+
+  subdivide(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      const faces = this.needFaces();
+      ops.pokeFaces(o.mesh, faces);
+      this.selFaces.clear();
+    });
+  }
+
+  flip(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => ops.flipFaces(o.mesh, this.mode === 'face' && this.selFaces.size ? this.selFaces : o.mesh.faces.keys()));
+  }
+
+  deleteSelection(): void {
+    const o = this.selected;
+    if (!o) return;
+    if (this.mode === 'object') return this.deleteObject();
+    this.change(() => {
+      if (this.mode === 'face') ops.deleteFaces(o.mesh, this.needFaces());
+      else if (this.selVerts.length) ops.deleteVerts(o.mesh, this.selVerts);
+      else throw new Error('Nichts ausgewählt.');
+      this.clearSelection(false);
+    });
+  }
+
+  merge(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      const vs = [...this.selectedVerts()];
+      if (vs.length < 2) throw new Error('Mindestens 2 Punkte auswählen.');
+      const v = ops.mergeVerts(o.mesh, vs);
+      this.selFaces.clear();
+      this.selVerts = v >= 0 && this.mode === 'vertex' ? [v] : [];
+    });
+  }
+
+  fillFace(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      if (this.mode !== 'vertex') throw new Error('Im Punkte-Modus 3+ Punkte der Reihe nach antippen.');
+      ops.makeFace(o.mesh, this.selVerts, this.materialId);
+    });
+  }
+
+  boxUV(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => ops.boxUV(o.mesh, this.mode === 'face' && this.selFaces.size ? this.selFaces : o.mesh.faces.keys()));
+  }
+
+  /* ---------- materials ---------- */
+  setMaterial(id: string): void {
+    this.materialId = id;
+    this.emit('settings');
+  }
+
+  /** Assigns the active material to the selected faces, or the whole selected object. */
+  applyMaterial(id = this.materialId): void {
+    this.materialId = id;
+    const o = this.selected;
+    if (!o) return this.emit('settings');
+    const faces = this.mode === 'face' && this.selFaces.size ? [...this.selFaces] : [...o.mesh.faces.keys()];
+    this.change(() => faces.forEach((f) => (o.mesh.faces[f].m = id)));
+  }
+
+  addMaterial(): Material3D {
+    const used = new Set(this.doc.materials.map((m) => m.color));
+    const color = DEFAULT_COLORS.find((c) => !used.has(c)) ?? DEFAULT_COLORS[this.doc.materials.length % DEFAULT_COLORS.length];
+    const m = createMaterial(`Material ${this.doc.materials.length + 1}`, color);
+    this.change(() => {
+      this.doc.materials.push(m);
+      this.materialId = m.id;
+    }, 'structure');
+    return m;
+  }
+
+  updateMaterial(id: string, patch: Partial<Omit<Material3D, 'id'>>): void {
+    this.change(() => {
+      const m = this.doc.materials.find((x) => x.id === id)!;
+      Object.assign(m, patch);
+      if ('texture' in patch && !patch.texture) delete m.texture;
+    }, 'structure');
+  }
+
+  deleteMaterial(id: string): void {
+    if (this.doc.materials.length < 2) return this.notice('Das letzte Material kann nicht gelöscht werden.');
+    this.change(() => {
+      this.doc.materials = this.doc.materials.filter((m) => m.id !== id);
+      const fallback = this.doc.materials[0].id;
+      for (const o of this.doc.objects) for (const f of o.mesh.faces) if (f.m === id) f.m = fallback;
+      if (this.materialId === id) this.materialId = fallback;
+    }, 'structure');
+  }
+}
