@@ -12,7 +12,8 @@ import { Viewport } from './viewport';
 const MODES: { id: Mode; label: string; icon: string; key: string }[] = [
   { id: 'object', label: 'Objekt', icon: 'pointer', key: '1' },
   { id: 'vertex', label: 'Punkte', icon: 'vertex', key: '2' },
-  { id: 'face', label: 'Flächen', icon: 'face', key: '3' },
+  { id: 'edge', label: 'Kanten', icon: 'edge', key: '3' },
+  { id: 'face', label: 'Flächen', icon: 'face', key: '4' },
 ];
 const GIZMOS: { id: GizmoMode; label: string; icon: string; key: string }[] = [
   { id: 'translate', label: 'Verschieben', icon: 'move', key: 'g' },
@@ -154,6 +155,10 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
         actBtn('plus', 'Hinzufügen', () => addPrimitiveDialog(ed), { class: 'act primary-act' }),
         actBtn('copy', 'Duplizieren', () => ed.duplicateObject(), { disabled: !hasObj }),
         actBtn('mirror', 'Spiegeln', () => ed.mirrorObject(), { disabled: !hasObj }),
+        actBtn('symmetry', 'Symmetrisch', () => ed.symmetrize(), { disabled: !hasObj, title: 'Rechte Hälfte (+X) auf die linke spiegeln' }),
+        actBtn('grid', 'Unterteilen', () => ed.subdivide(), { disabled: !hasObj, title: 'Alle Flächen in Vierecke teilen' }),
+        actBtn('smooth', 'Glätten', () => ed.smooth(), { disabled: !hasObj }),
+        actBtn('weld', 'Verschweißen', () => ed.weld(), { disabled: !hasObj, title: 'Doppelte Punkte verbinden' }),
         actBtn('uv', 'UV-Editor', () => toggleUv(), { disabled: !hasObj, class: 'act' + (uvPanel ? ' primary-act' : '') }),
         actBtn('trash', 'Löschen', () => ed.deleteObject(), { disabled: !hasObj }),
       ];
@@ -162,6 +167,16 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
         actBtn('selectAll', 'Alle', () => ed.selectAll()),
         actBtn('weld', 'Verbinden', () => ed.merge(), { disabled: ed.selVerts.length < 2 }),
         actBtn('polygon', 'Fläche füllen', () => ed.fillFace(), { disabled: ed.selVerts.length < 3 }),
+        actBtn('smooth', 'Glätten', () => ed.smooth(), { disabled: !sel }),
+        actBtn('trash', 'Löschen', () => ed.deleteSelection(), { disabled: !sel }),
+      ];
+    else if (ed.mode === 'edge')
+      items = [
+        actBtn('selectAll', 'Alle', () => ed.selectAll()),
+        actBtn('loopcut', 'Loop-Cut', () => ed.loopCut(), { disabled: !sel, class: 'act primary-act', title: 'Schnitt rund um das Objekt quer zur Kante' }),
+        actBtn('plus', 'Kante teilen', () => ed.splitEdges(), { disabled: !sel }),
+        actBtn('collapse', 'Zusammenfallen', () => ed.collapseEdges(), { disabled: !sel }),
+        actBtn('smooth', 'Glätten', () => ed.smooth(), { disabled: !sel }),
         actBtn('trash', 'Löschen', () => ed.deleteSelection(), { disabled: !sel }),
       ];
     else
@@ -169,7 +184,10 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
         actBtn('selectAll', 'Alle', () => ed.selectAll()),
         actBtn('extrude', 'Extrudieren', () => ed.extrude(ed.snap ? 0.25 : 0.2), { disabled: !sel, class: 'act primary-act' }),
         actBtn('inset', 'Einrücken', () => ed.inset(0.25), { disabled: !sel }),
-        actBtn('subdivide', 'Teilen', () => ed.subdivide(), { disabled: !sel }),
+        actBtn('grid', 'Unterteilen', () => ed.subdivide(), { disabled: !sel }),
+        actBtn('subdivide', 'Fächern', () => ed.poke(), { disabled: !sel, title: 'In Dreiecke um die Mitte teilen' }),
+        actBtn('smooth', 'Glätten', () => ed.smooth(), { disabled: !sel }),
+        actBtn('separate', 'Abtrennen', () => ed.separate(), { disabled: !sel, title: 'Auswahl als eigenes Objekt' }),
         actBtn('flip', 'Umdrehen', () => ed.flip()),
         actBtn('uv', 'UV-Editor', () => toggleUv(), { class: 'act' + (uvPanel ? ' primary-act' : '') }),
         actBtn('trash', 'Löschen', () => ed.deleteSelection(), { disabled: !sel }),
@@ -283,6 +301,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
     const o = ed.selected;
     let s: string;
     if (ed.mode === 'object') s = o ? o.name : 'Objekt antippen';
+    else if (ed.mode === 'edge') s = ed.selEdges.size ? `${ed.selEdges.size} Kante${ed.selEdges.size === 1 ? '' : 'n'}` : 'Kanten antippen';
     else if (ed.mode === 'vertex') s = ed.selVerts.length ? `${ed.selVerts.length} Punkt${ed.selVerts.length === 1 ? '' : 'e'}` : 'Punkte antippen';
     else s = ed.selFaces.size ? `${ed.selFaces.size} Fläche${ed.selFaces.size === 1 ? '' : 'n'}` : 'Flächen antippen';
     status.textContent = s;
@@ -365,8 +384,8 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
             'p',
             { class: 'hint' },
             'Gesten: ein Finger dreht die Ansicht, zwei Finger verschieben und zoomen. Antippen wählt aus, die farbigen Pfeile/Ringe verschieben, drehen und skalieren. ',
-            'Modi: Objekt (ganze Teile), Punkte (Ecken), Flächen (extrudieren, einrücken, Material zuweisen). Im UV-Editor legst du Flächen gezielt auf Pixel der Textur, z. B. mit „Bereich“ auf eine Kachel. Material-Farbe antippen weist sie der Auswahl zu, lange drücken bearbeitet sie. ',
-            '„Werte“ öffnet die Zahlenfelder für Position, Drehung, Skalierung und Maße (wie Blenders N-Panel). Tasten: N Werte, 1/2/3 Modus, G/R/S Werkzeug, E Extrudieren, I Einrücken, U UV-Editor, A Alle, F Einpassen, Entf Löschen, Strg+D Duplizieren, Strg+Z / Strg+Y.',
+            'Modi: Objekt (ganze Teile), Punkte (Ecken), Kanten (Loop-Cut), Flächen (extrudieren, einrücken, Material zuweisen). Im UV-Editor legst du Flächen gezielt auf Pixel der Textur, z. B. mit „Bereich“ auf eine Kachel. Material-Farbe antippen weist sie der Auswahl zu, lange drücken bearbeitet sie. ',
+            '„Werte“ öffnet die Zahlenfelder für Position, Drehung, Skalierung und Maße (wie Blenders N-Panel). Tasten: N Werte, 1–4 Modus, G/R/S Werkzeug, E Extrudieren, I Einrücken, U UV-Editor, A Alle, F Einpassen, Entf Löschen, Strg+D Duplizieren, Strg+Z / Strg+Y.',
           ),
         ),
       ];
@@ -387,6 +406,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
     const gizmo = GIZMOS.find((g) => g.key === k);
     if (mode) ed.setMode(mode.id);
     else if (gizmo) ((ed.gizmo = gizmo.id), ed.emit('settings'));
+    else if (k === 'l' && ed.mode === 'edge') ed.loopCut();
     else if (k === 'tab') (e.preventDefault(), ed.setMode(ed.mode === 'object' ? 'face' : 'object'));
     else if (k === 'e') ed.extrude(0.25);
     else if (k === 'i') ed.inset(0.25);

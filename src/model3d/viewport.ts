@@ -31,7 +31,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import type { ModelEditor } from './editor';
 import { buildGeometry, edgePositions, type BuiltGeometry } from './geometry';
 import { TextureCache, threeMaterial } from './materials';
-import { triangulate } from './meshops';
+import { parseEdge, triangulate, uniqueEdges } from './meshops';
 import type { ModelObject, Vec3 } from './model';
 
 const ACCENT = 0x5aa9ff;
@@ -232,6 +232,20 @@ export class Viewport {
       pts.renderOrder = 2;
       holder.add(pts);
     }
+    if (ed.mode === 'edge' && ed.selEdges.size) {
+      const pos: number[] = [];
+      for (const k of ed.selEdges) {
+        const [a, b] = parseEdge(k);
+        if (o.mesh.verts[a] && o.mesh.verts[b]) pos.push(...o.mesh.verts[a], ...o.mesh.verts[b]);
+      }
+      const g = new BufferGeometry();
+      g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+      const lines = new LineSegments(g, new LineBasicMaterial({ color: SELECT, depthTest: false }));
+      lines.renderOrder = 3;
+      const ends = new Points(g, new PointsMaterial({ color: SELECT, size: 6, sizeAttenuation: false, depthTest: false }));
+      ends.renderOrder = 3;
+      holder.add(lines, ends);
+    }
     if (ed.mode === 'face' && ed.selFaces.size) {
       const pos: number[] = [];
       for (const fi of ed.selFaces) {
@@ -374,10 +388,33 @@ export class Viewport {
       ed.tapFace(hit && hit.faceIndex != null ? view.built.triToFace[hit.faceIndex] : null);
       return;
     }
-    // vertex: nearest projected vertex within reach of a fingertip, visible ones preferred
+    // vertex/edge: nearest projected element within reach of a fingertip, visible ones preferred
     const r = this.canvas.getBoundingClientRect();
     const surface = this.raycaster.intersectObject(view.mesh, false)[0];
     view.mesh.updateMatrixWorld();
+    const project = (v: Vec3) => {
+      const w = new Vector3(...v).applyMatrix4(view.mesh.matrixWorld);
+      const p = w.clone().project(this.camera);
+      return { x: r.left + ((p.x + 1) / 2) * r.width, y: r.top + ((1 - p.y) / 2) * r.height, z: p.z, dist: w.distanceTo(this.camera.position) };
+    };
+    if (ed.mode === 'edge') {
+      const pts = o.mesh.verts.map(project);
+      let bestE: string | null = null;
+      let bestS = 28;
+      for (const k of uniqueEdges(o.mesh)) {
+        const [a, b] = parseEdge(k).map((i) => pts[i]);
+        if (a.z > 1 || b.z > 1) continue;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+        const d = Math.hypot(a.x + dx * t - x, a.y + dy * t - y);
+        const occluded = surface && surface.distance < a.dist + (b.dist - a.dist) * t - 0.02;
+        const score = d + (occluded ? 14 : 0);
+        if (score < bestS) ((bestS = score), (bestE = k));
+      }
+      ed.tapEdge(bestE);
+      return;
+    }
     let best = -1;
     let bestScore = 34;
     o.mesh.verts.forEach((v, i) => {

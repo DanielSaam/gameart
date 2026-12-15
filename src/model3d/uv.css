@@ -36,3 +36,7 @@
   .model-app .side { visibility: hidden; transition: transform 0.2s, visibility 0.2s; }
   .model-app.side-open .side { transform: none; visibility: visible; }
 }
+
+.prim-grid button.active { background: var(--accent); color: #07121f; }
+.prim-options { display: flex; gap: 8px; align-items: flex-end; }
+.prim-options:empty { display: none; }

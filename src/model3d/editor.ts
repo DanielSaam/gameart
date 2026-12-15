@@ -3,7 +3,7 @@ import * as ops from './meshops';
 import { cloneMesh, createMaterial, createObject, DEFAULT_COLORS, type Material3D, type MeshData, type ModelDoc, type ModelObject, type Vec3 } from './model';
 import { createPrimitive, PRIMITIVES, type PrimitiveKind } from './primitives';
 
-export type Mode = 'object' | 'vertex' | 'face';
+export type Mode = 'object' | 'vertex' | 'edge' | 'face';
 export type GizmoMode = 'translate' | 'rotate' | 'scale';
 /** geometry = meshes/transforms changed, structure = objects/materials list, selection, settings = UI toggles */
 /** preview = live update during a drag (not saved, no history entry yet) */
@@ -26,6 +26,8 @@ export class ModelEditor extends EventTarget {
   /** In vertex mode: tap order matters for "Fläche füllen". */
   selVerts: number[] = [];
   selFaces = new Set<number>();
+  /** Edge keys "a,b" (a < b). */
+  selEdges = new Set<string>();
   materialId: string;
 
   private undoStack: string[] = [];
@@ -137,11 +139,13 @@ export class ModelEditor extends EventTarget {
     }
     this.selVerts = this.selVerts.filter((v) => v < o.mesh.verts.length);
     for (const f of this.selFaces) if (f >= o.mesh.faces.length) this.selFaces.delete(f);
+    for (const e of this.selEdges) if (ops.parseEdge(e).some((v) => v >= o.mesh.verts.length)) this.selEdges.delete(e);
   }
 
   clearSelection(emit = true): void {
     this.selVerts = [];
     this.selFaces.clear();
+    this.selEdges.clear();
     if (emit) this.emit('selection');
   }
 
@@ -150,12 +154,15 @@ export class ModelEditor extends EventTarget {
       this.notice('Erst ein Objekt auswählen.');
       return;
     }
-    // carry the selection over between vertex and face mode where it makes sense
-    if (mode === 'vertex' && this.mode === 'face') this.selVerts = [...this.selectedVerts()];
-    else if (mode === 'face' && this.mode === 'vertex' && this.selected) {
-      const vs = new Set(this.selVerts);
-      this.selFaces = new Set(this.selected.mesh.faces.flatMap((f, i) => (f.v.every((v) => vs.has(v)) ? [i] : [])));
-    } else this.clearSelection(false);
+    // carry the selection over between the edit modes (via the selected vertices)
+    const o = this.selected;
+    const vs = this.mode === 'object' ? new Set<number>() : this.selectedVerts();
+    this.clearSelection(false);
+    if (o && vs.size && mode !== 'object') {
+      if (mode === 'vertex') this.selVerts = [...vs];
+      else if (mode === 'edge') this.selEdges = new Set(ops.uniqueEdges(o.mesh).filter((k) => ops.parseEdge(k).every((v) => vs.has(v))));
+      else this.selFaces = new Set(o.mesh.faces.flatMap((f, i) => (f.v.every((v) => vs.has(v)) ? [i] : [])));
+    }
     this.mode = mode;
     this.emit('settings');
   }
@@ -181,6 +188,18 @@ export class ModelEditor extends EventTarget {
     this.emit('selection');
   }
 
+  tapEdge(e: string | null): void {
+    if (e === null) {
+      if (!this.multi) this.clearSelection();
+      return;
+    }
+    if (this.multi) {
+      if (this.selEdges.has(e)) this.selEdges.delete(e);
+      else this.selEdges.add(e);
+    } else this.selEdges = this.selEdges.has(e) && this.selEdges.size === 1 ? new Set() : new Set([e]);
+    this.emit('selection');
+  }
+
   tapFace(f: number | null): void {
     if (f === null) {
       if (!this.multi) this.clearSelection();
@@ -198,6 +217,10 @@ export class ModelEditor extends EventTarget {
     if (!o) return;
     if (this.mode === 'vertex') this.selVerts = this.selVerts.length === o.mesh.verts.length ? [] : [...o.mesh.verts.keys()];
     else if (this.mode === 'face') this.selFaces = this.selFaces.size === o.mesh.faces.length ? new Set() : new Set(o.mesh.faces.keys());
+    else if (this.mode === 'edge') {
+      const all = ops.uniqueEdges(o.mesh);
+      this.selEdges = this.selEdges.size === all.length ? new Set() : new Set(all);
+    }
     this.emit('selection');
   }
 
@@ -206,10 +229,12 @@ export class ModelEditor extends EventTarget {
     const o = this.selected;
     if (!o) return new Set();
     if (this.mode === 'face') return ops.facesToVerts(o.mesh, this.selFaces);
+    if (this.mode === 'edge') return new Set([...this.selEdges].flatMap(ops.parseEdge));
     return new Set(this.selVerts);
   }
 
   hasEditSelection(): boolean {
+    if (this.mode === 'edge') return this.selEdges.size > 0;
     return this.mode === 'face' ? this.selFaces.size > 0 : this.selVerts.length > 0;
   }
 
@@ -355,14 +380,106 @@ export class ModelEditor extends EventTarget {
     this.change(() => ops.insetFaces(o.mesh, this.needFaces(), amount));
   }
 
+  /** Clean subdivision: each selected face becomes quads. */
   subdivide(): void {
     const o = this.selected;
     if (!o) return;
     this.change(() => {
-      const faces = this.needFaces();
-      ops.pokeFaces(o.mesh, faces);
+      const faces = this.mode === 'object' ? [...o.mesh.faces.keys()] : this.needFaces();
+      const created = ops.subdivideFaces(o.mesh, faces);
+      this.selFaces = this.mode === 'face' ? new Set(created) : new Set();
+    });
+  }
+
+  /** Splits faces into triangles around their center. */
+  poke(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      ops.pokeFaces(o.mesh, this.needFaces());
       this.selFaces.clear();
     });
+  }
+
+  private needEdges(): string[] {
+    if (this.mode !== 'edge' || !this.selEdges.size) throw new Error('Erst Kanten auswählen (Kanten-Modus).');
+    return [...this.selEdges];
+  }
+
+  loopCut(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      const loop = ops.loopCut(o.mesh, this.needEdges());
+      this.selEdges = new Set(loop);
+    });
+  }
+
+  splitEdges(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      ops.splitEdges(o.mesh, this.needEdges());
+      this.selEdges.clear();
+    });
+  }
+
+  collapseEdges(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      ops.collapseEdges(o.mesh, this.needEdges());
+      this.selEdges.clear();
+    });
+  }
+
+  smooth(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      if (this.mode !== 'object' && !this.hasEditSelection()) throw new Error('Nichts ausgewählt.');
+      ops.smoothVerts(o.mesh, this.mode === 'object' ? undefined : this.selectedVerts());
+    });
+  }
+
+  weld(): void {
+    const o = this.selected;
+    if (!o) return;
+    let removed = 0;
+    this.change(() => {
+      removed = ops.weldVerts(o.mesh, 0.001);
+      this.clearSelection(false);
+    });
+    this.notice(removed ? `${removed} doppelte Punkte verbunden.` : 'Keine doppelten Punkte gefunden.');
+  }
+
+  symmetrize(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      ops.symmetrizeX(o.mesh);
+      this.clearSelection(false);
+    });
+  }
+
+  /** Moves the selected faces into a new object. */
+  separate(): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      const faces = this.needFaces();
+      if (faces.length === o.mesh.faces.length) throw new Error('Das wäre das ganze Objekt.');
+      const set = new Set(faces);
+      const mesh = cloneMesh(o.mesh);
+      mesh.faces = mesh.faces.filter((_, i) => set.has(i));
+      ops.removeUnusedVerts(mesh);
+      ops.deleteFaces(o.mesh, faces);
+      const part: ModelObject = { ...structuredClone({ ...o, mesh: { verts: [], faces: [] } }), id: uid('o'), name: o.name + ' Teil', mesh };
+      this.doc.objects.push(part);
+      this.selectedId = part.id;
+      this.mode = 'object';
+      this.clearSelection(false);
+    }, 'structure');
   }
 
   flip(): void {
@@ -377,6 +494,10 @@ export class ModelEditor extends EventTarget {
     if (this.mode === 'object') return this.deleteObject();
     this.change(() => {
       if (this.mode === 'face') ops.deleteFaces(o.mesh, this.needFaces());
+      else if (this.mode === 'edge') {
+        const es = new Set(this.needEdges());
+        ops.deleteFaces(o.mesh, o.mesh.faces.flatMap((f, i) => (f.v.some((v, k) => es.has(ops.edgeKey(v, f.v[(k + 1) % f.v.length]))) ? [i] : [])));
+      }
       else if (this.selVerts.length) ops.deleteVerts(o.mesh, this.selVerts);
       else throw new Error('Nichts ausgewählt.');
       this.clearSelection(false);

@@ -15,14 +15,14 @@ Mobile-first Web-App (PWA) zum Erstellen von Pixelart, Sprite-Animationen und Lo
 
 ## Funktionen (3D-Modeler, `#/3d`)
 
-- **Grundformen:** Würfel, Fläche, Zylinder, Kegel, Kugel (Segmente einstellbar), Keil/Rampe – 1 Einheit = 1 m in Godot
-- **Modi:** Objekt, Punkte, Flächen; Gizmo zum Verschieben/Drehen/Skalieren (auch für Punkte und Flächen), Einrasten (12,5 cm / 15°), Mehrfachauswahl
-- **Modellieren:** Extrudieren, Einrücken (Inset), Flächen teilen, Punkte verbinden, Fläche aus Punkten füllen, Normalen umdrehen, Löschen, Objekt duplizieren/spiegeln, Ursprung unten mittig
+- **Grundformen:** Würfel, Fläche, Zylinder, Kegel, Kugel, Ico-Kugel, Ring (Torus), Rohr, Treppe, Pyramide, Kapsel, Kuppel, Keil/Rampe (Segmente/Stufen einstellbar) – 1 Einheit = 1 m in Godot
+- **Modi:** Objekt, Punkte, Kanten, Flächen; Gizmo zum Verschieben/Drehen/Skalieren (auch für Punkte und Flächen), Einrasten (12,5 cm / 15°), Mehrfachauswahl
+- **Modellieren:** Extrudieren, Einrücken (Inset), Unterteilen, Fächern, Loop-Cut, Kante teilen/zusammenfallen, Glätten, Verschweißen, Symmetrisieren (X), Abtrennen, Punkte verbinden, Fläche aus Punkten füllen, Normalen umdrehen, Löschen, Objekt duplizieren/spiegeln, Ursprung unten mittig
 - **Materialien:** Farben, Texturen direkt aus Pixel-Projekten (oder Bilddatei), scharf gefiltert; Box-Projektion für UVs (1 m = 1 Textur), Transparenz als Alpha-Maske
 - **UV-Editor:** Textur mit den UVs der gewählten Flächen, live in 3D; Flächen per „Bereich“ auf eine Kachel legen (einzeln oder zusammen), verschieben, Eckpunkte ziehen, drehen, spiegeln, skalieren, auf Pixel einrasten; zwei Finger zoomen
 - **Export:** **GLB (glTF 2.0)** mit eingebetteten Texturen, ein Knoten pro Objekt, optional Godot-Kollisions-Suffixe (`-col`, `-convcol`, `-colonly`)
 - **Speichern:** automatisch (IndexedDB), Projektliste mit Vorschau, Projektdatei `.gameart3d.json`
-- **Bedienung:** ein Finger dreht die Ansicht, zwei Finger verschieben/zoomen, antippen wählt aus; Tasten 1/2/3, G/R/S, E, I, A, F, Entf, Strg+D, Strg+Z/Y
+- **Bedienung:** ein Finger dreht die Ansicht, zwei Finger verschieben/zoomen, antippen wählt aus; Tasten 1–4, G/R/S, L (Loop-Cut), E, I, A, F, Entf, Strg+D, Strg+Z/Y
 
 ## In Godot verwenden
 
