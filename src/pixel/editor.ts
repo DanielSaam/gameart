@@ -2,14 +2,15 @@ import { uid } from '../shared/ids';
 import { type Pixel } from './color';
 import { createCel, getCel, shallowCloneDoc, type Layer, type PixelDoc } from './document';
 import { compositeFrame } from './export';
-import { compositeOver, drawLine, drawRect, floodFill, flipHorizontal, flipVertical, getPixel, setPixel, shiftInto, type Surface } from './raster';
+import { blit, clearRegion, compositeOver, drawLine, extractRegion, isEmpty, rectContains, rectFromCorners, rotate90, type Rect, drawRect, floodFill, flipHorizontal, flipVertical, getPixel, setPixel, shiftInto, type Surface } from './raster';
 
-export type Tool = 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'move';
+export type Tool = 'pencil' | 'eraser' | 'fill' | 'picker' | 'line' | 'rect' | 'move' | 'select';
 
 export interface Snapshot {
   doc: PixelDoc;
   frameIndex: number;
   layerId: string;
+  selection?: Rect | null;
 }
 
 interface Stroke {
@@ -20,6 +21,11 @@ interface Stroke {
   lastY: number;
   /** Copy of the cel at stroke start (for shape preview / move). */
   original?: Uint32Array;
+  /** Select tool: drawing a new marquee, or dragging the selected pixels. */
+  selectMode?: 'marquee' | 'drag';
+  selStart?: Rect | null;
+  floating?: Surface;
+  moved?: boolean;
 }
 
 const HISTORY_LIMIT = 100;
@@ -46,6 +52,10 @@ export class Editor extends EventTarget {
   onionSkin = false;
   showGrid = true;
   filledRect = false;
+  /** Rectangular selection on the active cel, in document pixels. */
+  selection: Rect | null = null;
+  /** In-app clipboard, shared across frames, layers and documents. */
+  clipboard: Surface | null = null;
 
   private undoStack: Snapshot[] = [];
   private redoStack: Snapshot[] = [];
@@ -84,19 +94,21 @@ export class Editor extends EventTarget {
     this.redoStack = history?.redo ?? [];
     this.owned.clear();
     this.stroke = null;
+    this.selection = null;
     this.emit('structure');
   }
 
   /* ---------- history ---------- */
 
   private snapshot(): Snapshot {
-    return { doc: shallowCloneDoc(this.doc), frameIndex: this.frameIndex, layerId: this.layerId };
+    return { doc: shallowCloneDoc(this.doc), frameIndex: this.frameIndex, layerId: this.layerId, selection: this.selection && { ...this.selection } };
   }
 
   private restore(s: Snapshot): void {
     this.doc = s.doc;
     this.frameIndex = Math.min(s.frameIndex, this.doc.frames.length - 1);
     this.layerId = this.doc.layers.some((l) => l.id === s.layerId) ? s.layerId : this.doc.layers[this.doc.layers.length - 1].id;
+    this.selection = s.selection ? rectFromCorners(s.selection.x, s.selection.y, s.selection.x + s.selection.w - 1, s.selection.y + s.selection.h - 1, this.doc) : null;
     this.owned.clear();
   }
 
@@ -208,6 +220,13 @@ export class Editor extends EventTarget {
       this.pick(x, y);
       return false;
     }
+    if (tool === 'select' && !(this.selection && rectContains(this.selection, x, y))) {
+      // start a new marquee; not an undo step until pixels change
+      this.stroke = { tool, startX: x, startY: y, lastX: x, lastY: y, selectMode: 'marquee', selStart: this.selection };
+      this.selection = rectFromCorners(x, y, x, y, this.doc);
+      this.emit('selection');
+      return true;
+    }
     if (!this.layer.visible) {
       this.dispatchEvent(new CustomEvent('notice', { detail: 'Die aktive Ebene ist ausgeblendet.' }));
       return false;
@@ -238,6 +257,15 @@ export class Editor extends EventTarget {
         this.stroke.original = cel.slice();
         this.updateShape(s, x, y);
         break;
+      case 'select': {
+        // drag the selected pixels: lift them out and move them with the pointer
+        const sel = this.selection!;
+        this.stroke.selectMode = 'drag';
+        this.stroke.selStart = { ...sel };
+        this.stroke.original = cel.slice();
+        this.stroke.floating = extractRegion(s, sel);
+        break;
+      }
     }
     this.emit('pixels');
     return true;
@@ -246,6 +274,14 @@ export class Editor extends EventTarget {
   moveStroke(x: number, y: number): void {
     const st = this.stroke;
     if (!st || (x === st.lastX && y === st.lastY)) return;
+    if (st.selectMode === 'marquee') {
+      this.selection = rectFromCorners(st.startX, st.startY, x, y, this.doc);
+      st.lastX = x;
+      st.lastY = y;
+      st.moved = true;
+      this.emit('selection');
+      return;
+    }
     const s = this.surface(this.writableCel());
     if (st.tool === 'pencil' || st.tool === 'eraser') this.plot(s, st.lastX, st.lastY, x, y);
     else this.updateShape(s, x, y);
@@ -255,13 +291,27 @@ export class Editor extends EventTarget {
   }
 
   endStroke(): void {
-    if (!this.stroke) return;
+    const st = this.stroke;
+    if (!st) return;
     this.stroke = null;
+    if (st.selectMode === 'marquee') {
+      // a tap without dragging clears the selection
+      if (!st.moved) this.selection = null;
+      this.emit('selection');
+      return;
+    }
     this.commit();
   }
 
   cancelStroke(): void {
-    if (!this.stroke) return;
+    const st = this.stroke;
+    if (!st) return;
+    if (st.selectMode === 'marquee') {
+      this.stroke = null;
+      this.selection = st.selStart ?? null;
+      this.emit('selection');
+      return;
+    }
     this.cancel();
   }
 
@@ -279,6 +329,16 @@ export class Editor extends EventTarget {
     const w = this.doc.width - 1;
     if (st.tool === 'move') {
       shiftInto(s, st.original!, x - st.startX, y - st.startY);
+      return;
+    }
+    if (st.tool === 'select') {
+      const from = st.selStart!;
+      const to = { ...from, x: from.x + x - st.startX, y: from.y + y - st.startY };
+      s.data.set(st.original!);
+      clearRegion(s, from);
+      blit(s, st.floating!, to.x, to.y, 'over');
+      // the selection may hang over the edge while dragging; keep the full size
+      this.selection = to;
       return;
     }
     s.data.set(st.original!);
@@ -395,6 +455,11 @@ export class Editor extends EventTarget {
   /* ---------- whole-cel operations ---------- */
 
   flip(axis: 'h' | 'v'): void {
+    if (this.selection) return this.transformSelection((r) => {
+      if (axis === 'h') flipHorizontal(r);
+      else flipVertical(r);
+      return r;
+    });
     this.mutate(() => {
       const s = this.surface(this.writableCel());
       if (axis === 'h') flipHorizontal(s);
@@ -409,6 +474,7 @@ export class Editor extends EventTarget {
   /** Changes the canvas size. anchor: 0..1 per axis (0.5 = centered). */
   resize(width: number, height: number, anchorX = 0.5, anchorY = 0.5): void {
     if (width === this.doc.width && height === this.doc.height) return;
+    this.selection = null;
     this.mutate((doc) => {
       const ox = Math.round((width - doc.width) * anchorX);
       const oy = Math.round((height - doc.height) * anchorY);
@@ -430,6 +496,87 @@ export class Editor extends EventTarget {
       doc.width = width;
       doc.height = height;
     });
+  }
+
+  /* ---------- selection & clipboard ---------- */
+
+  selectAll(): void {
+    this.selection = { x: 0, y: 0, w: this.doc.width, h: this.doc.height };
+    this.emit('selection');
+  }
+
+  deselect(): void {
+    if (!this.selection) return;
+    this.selection = null;
+    this.emit('selection');
+  }
+
+  /** Selection clipped to the canvas (it can hang over the edge after a drag). */
+  private clippedSelection(): Rect | null {
+    const r = this.selection;
+    return r && rectFromCorners(r.x, r.y, r.x + r.w - 1, r.y + r.h - 1, this.doc);
+  }
+
+  /** Copies the selection (or the whole cel) of the active layer. */
+  copy(): boolean {
+    const r = this.clippedSelection() ?? { x: 0, y: 0, w: this.doc.width, h: this.doc.height };
+    const region = extractRegion(this.surface(getCel(this.doc, this.frameIndex, this.layerId)), r);
+    if (isEmpty(region)) return false;
+    this.clipboard = region;
+    this.emit('settings');
+    return true;
+  }
+
+  cut(): boolean {
+    if (!this.copy()) return false;
+    this.deleteSelection();
+    return true;
+  }
+
+  deleteSelection(): void {
+    const r = this.clippedSelection();
+    if (!r) return this.clearCel();
+    this.mutate(() => clearRegion(this.surface(this.writableCel()), r), 'pixels');
+  }
+
+  /**
+   * Pastes the clipboard (or the given image) into the active cel and selects
+   * it, so it can be dragged into place with the select tool.
+   */
+  paste(src: Surface | null = this.clipboard): void {
+    if (!src) return;
+    if (!this.layer.visible) {
+      this.dispatchEvent(new CustomEvent('notice', { detail: 'Die aktive Ebene ist ausgeblendet.' }));
+      return;
+    }
+    const at = this.clippedSelection() ?? { x: 0, y: 0 };
+    this.mutate(() => {
+      blit(this.surface(this.writableCel()), src, at.x, at.y, 'over');
+      this.selection = { x: at.x, y: at.y, w: src.width, h: src.height };
+      this.tool = 'select';
+    }, 'pixels');
+  }
+
+  /** Rotates the selected pixels by 90° around the selection's centre. */
+  rotateSelection(clockwise = true): void {
+    if (!this.selection) this.selectAll();
+    this.transformSelection((r) => rotate90(r, clockwise));
+  }
+
+  private transformSelection(fn: (region: Surface) => Surface): void {
+    const r = this.clippedSelection();
+    if (!r) return;
+    this.mutate(() => {
+      const s = this.surface(this.writableCel());
+      const out = fn(extractRegion(s, r));
+      clearRegion(s, r);
+      // centre on the old rect, but keep it on the canvas where it fits
+      const fit = (v: number, size: number, max: number) => (size <= max ? Math.max(0, Math.min(v, max - size)) : v);
+      const x = fit(r.x + Math.floor((r.w - out.width) / 2), out.width, this.doc.width);
+      const y = fit(r.y + Math.floor((r.h - out.height) / 2), out.height, this.doc.height);
+      blit(s, out, x, y, 'replace');
+      this.selection = { x, y, w: out.width, h: out.height };
+    }, 'pixels');
   }
 
   /* ---------- palette ---------- */

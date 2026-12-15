@@ -155,3 +155,92 @@ export function scaleNearest(src: Surface, factor: number): Surface {
   }
   return { data, width, height };
 }
+
+/* ---------- regions (selection, clipboard, import) ---------- */
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Normalised rect spanning two corner pixels (inclusive), clipped to the surface. */
+export function rectFromCorners(x0: number, y0: number, x1: number, y1: number, bounds: { width: number; height: number }): Rect | null {
+  const minX = Math.max(0, Math.min(x0, x1));
+  const minY = Math.max(0, Math.min(y0, y1));
+  const maxX = Math.min(bounds.width - 1, Math.max(x0, x1));
+  const maxY = Math.min(bounds.height - 1, Math.max(y0, y1));
+  if (maxX < minX || maxY < minY) return null;
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+export function rectContains(r: Rect, x: number, y: number): boolean {
+  return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+}
+
+/** Copies a region out of a surface (pixels outside the surface are transparent). */
+export function extractRegion(s: Surface, r: Rect): Surface {
+  const out: Surface = { data: new Uint32Array(r.w * r.h), width: r.w, height: r.h };
+  for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) out.data[y * r.w + x] = getPixel(s, r.x + x, r.y + y);
+  return out;
+}
+
+export function clearRegion(s: Surface, r: Rect): void {
+  for (let y = r.y; y < r.y + r.h; y++) for (let x = r.x; x < r.x + r.w; x++) setPixel(s, x, y, 0);
+}
+
+/**
+ * Draws src into dst at (ox, oy), clipped. mode "over" keeps dst where src is
+ * transparent; "replace" copies transparency too.
+ */
+export function blit(dst: Surface, src: Surface, ox: number, oy: number, mode: 'over' | 'replace' = 'over'): void {
+  for (let y = 0; y < src.height; y++) {
+    for (let x = 0; x < src.width; x++) {
+      const p = src.data[y * src.width + x];
+      if (mode === 'over' && p >>> 24 === 0) continue;
+      setPixel(dst, ox + x, oy + y, p);
+    }
+  }
+}
+
+/** Returns a copy rotated 90° clockwise (or counter-clockwise). */
+export function rotate90(s: Surface, clockwise = true): Surface {
+  const { width: w, height: h } = s;
+  const out: Surface = { data: new Uint32Array(w * h), width: h, height: w };
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const nx = clockwise ? h - 1 - y : y;
+      const ny = clockwise ? x : w - 1 - x;
+      out.data[ny * h + nx] = s.data[y * w + x];
+    }
+  }
+  return out;
+}
+
+export function isEmpty(s: Surface): boolean {
+  return !s.data.some((p) => p >>> 24 !== 0);
+}
+
+/**
+ * Splits a spritesheet into frames, row by row. Partial cells at the right or
+ * bottom edge are ignored; empty cells are dropped when skipEmpty is set.
+ */
+export function sliceSheet(sheet: Surface, frameW: number, frameH: number, opts: { offsetX?: number; offsetY?: number; gap?: number; skipEmpty?: boolean } = {}): Surface[] {
+  const { offsetX = 0, offsetY = 0, gap = 0, skipEmpty = true } = opts;
+  const frames: Surface[] = [];
+  for (let y = offsetY; y + frameH <= sheet.height; y += frameH + gap) {
+    for (let x = offsetX; x + frameW <= sheet.width; x += frameW + gap) {
+      const f = extractRegion(sheet, { x, y, w: frameW, h: frameH });
+      if (!skipEmpty || !isEmpty(f)) frames.push(f);
+    }
+  }
+  return frames;
+}
+
+/** Guesses the frame size of a sheet: square frames along the shorter side if they tile evenly. */
+export function guessFrameSize(width: number, height: number): { w: number; h: number } {
+  if (width >= height && width % height === 0) return { w: height, h: height };
+  if (height > width && height % width === 0) return { w: width, h: width };
+  return { w: width, h: height };
+}

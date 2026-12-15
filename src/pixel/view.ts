@@ -183,6 +183,23 @@ export class CanvasView {
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
     ctx.strokeRect(x - 0.5, y - 0.5, w + 1, h + 1);
 
+    const sel = ed.selection;
+    if (sel) {
+      const sx = Math.round(x + sel.x * this.zoom) + 0.5;
+      const sy = Math.round(y + sel.y * this.zoom) + 0.5;
+      const sw = Math.round(sel.w * this.zoom) - 1;
+      const sh = Math.round(sel.h * this.zoom) - 1;
+      ctx.lineWidth = 1;
+      ctx.fillStyle = 'rgba(90,169,255,0.12)';
+      ctx.fillRect(sx, sy, sw, sh);
+      ctx.strokeStyle = '#000';
+      ctx.strokeRect(sx, sy, sw, sh);
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = '#fff';
+      ctx.strokeRect(sx, sy, sw, sh);
+      ctx.setLineDash([]);
+    }
+
     if (this.hover) {
       ctx.strokeStyle = '#fff';
       ctx.lineWidth = 1;

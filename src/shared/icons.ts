@@ -45,6 +45,13 @@ const paths: Record<string, string> = {
   export: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   palette: 'M12 3a9 9 0 100 18c1.5 0 2-1 2-2s-1-1.5-1-2.5 1-1.5 2-1.5h2a4 4 0 004-4c0-4.5-4-8-9-8zM7.5 12a1 1 0 100-.01M10 7.5a1 1 0 100-.01M15 7.5a1 1 0 100-.01',
   merge: 'M12 4v10M7 9l5 5 5-5M5 20h14',
+  select: 'M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4',
+  cut: 'M6 7a2.5 2.5 0 100-.01M6 17a2.5 2.5 0 100-.01M8 8l12 9M8 16L20 7',
+  paste: 'M8 5H6v15h12V5h-2M9 3h6v4H9z',
+  rotateCw: 'M20 12a8 8 0 11-2.3-5.6M20 4v5h-5',
+  flipV: 'M3 12h18M8 4l4 4 4-4M8 20l4-4 4 4',
+  close: 'M6 6l12 12M18 6L6 18',
+  importImg: 'M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4M12 2v6M9.5 5.5L12 8l2.5-2.5',
 };
 
 export function icon(name: keyof typeof paths | string, size = 22): SVGSVGElement {
