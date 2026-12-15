@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deleteFaces, dot, extrudeFaces, faceCenter, faceNormal, insetFaces, makeFace, mergeVerts, pokeFaces } from './meshops';
+import { deleteFaces, dot, edgeKey, extrudeFaces, faceCenter, faceNormal, insetFaces, loopCut, makeFace, mergeVerts, pokeFaces, smoothVerts, splitEdges, subdivideFaces, symmetrizeX, uniqueEdges, weldVerts } from './meshops';
 import type { MeshData } from './model';
 import { createPrimitive, PRIMITIVES } from './primitives';
 
@@ -110,5 +110,74 @@ describe('mesh operations', () => {
     expect(c.verts.length).toBe(8);
     makeFace(c, removed.v, 'm');
     expect(isClosedManifold(c)).toBe(true);
+  });
+});
+
+describe('edge and topology tools', () => {
+  it('loop cut goes around a cube and keeps it closed', () => {
+    const m = createPrimitive('cube', 'm');
+    const e = uniqueEdges(m)[0];
+    const loop = loopCut(m, [e]);
+    expect(m.faces).toHaveLength(10);
+    expect(m.verts).toHaveLength(12);
+    expect(loop).toHaveLength(4);
+    expect(isClosedManifold(m)).toBe(true);
+    expect(volume(m)).toBeCloseTo(1);
+  });
+
+  it('loop cut on a cylinder side cuts all side quads and fixes the caps', () => {
+    const m = createPrimitive('cylinder', 'm', 6);
+    const side = m.faces.findIndex((f) => f.v.length === 4);
+    const f = m.faces[side];
+    // a vertical edge (different y)
+    const k = [0, 1, 2, 3].find((i) => m.verts[f.v[i]][1] !== m.verts[f.v[(i + 1) % 4]][1])!;
+    loopCut(m, [edgeKey(f.v[k], f.v[(k + 1) % 4])]);
+    expect(m.faces).toHaveLength(14);
+    expect(isClosedManifold(m)).toBe(true);
+  });
+
+  it('splits edges without holes', () => {
+    const m = createPrimitive('cube', 'm');
+    splitEdges(m, uniqueEdges(m).slice(0, 3));
+    expect(m.verts).toHaveLength(11);
+    expect(isClosedManifold(m)).toBe(true);
+  });
+
+  it('subdivides faces into quads and keeps neighbours watertight', () => {
+    const m = createPrimitive('cube', 'm');
+    const created = subdivideFaces(m, [0]);
+    expect(created).toHaveLength(4);
+    expect(m.faces).toHaveLength(9);
+    expect(isClosedManifold(m)).toBe(true);
+    expect(volume(m)).toBeCloseTo(1);
+    subdivideFaces(m, [...m.faces.keys()]);
+    expect(isClosedManifold(m)).toBe(true);
+  });
+
+  it('smooths a cube into something rounder but still closed', () => {
+    const m = createPrimitive('cube', 'm');
+    smoothVerts(m);
+    expect(volume(m)).toBeLessThan(1);
+    expect(isClosedManifold(m)).toBe(true);
+  });
+
+  it('welds duplicate vertices', () => {
+    const m = createPrimitive('cube', 'm');
+    m.verts.push([...m.verts[0]]);
+    const f0 = m.faces.find((f) => f.v.includes(0))!;
+    f0.v = f0.v.map((v) => (v === 0 ? 8 : v));
+    expect(isClosedManifold(m)).toBe(false);
+    expect(weldVerts(m)).toBe(1);
+    expect(isClosedManifold(m)).toBe(true);
+  });
+
+  it('symmetrizes along X', () => {
+    const m = createPrimitive('cube', 'm');
+    loopCut(m, [uniqueEdges(m).find((k) => { const [a, b] = k.split(',').map(Number); return m.verts[a][0] !== m.verts[b][0]; })!]);
+    for (const v of m.verts) if (v[0] > 0.4) v[1] *= 2; // deform +X side only
+    symmetrizeX(m);
+    expect(isClosedManifold(m)).toBe(true);
+    const ys = m.verts.filter((v) => v[0] < -0.4).map((v) => Math.abs(v[1]));
+    expect(Math.max(...ys)).toBeCloseTo(1);
   });
 });

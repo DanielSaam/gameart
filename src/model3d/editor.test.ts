@@ -65,4 +65,20 @@ describe('ModelEditor', () => {
     ed.undo();
     expect(ed.selectionBounds()!.max[2] - ed.selectionBounds()!.min[2]).toBeCloseTo(1);
   });
+
+  it('supports edge mode with loop cut and mode switching', () => {
+    const ed = new ModelEditor(createModelDoc());
+    ed.addPrimitive('cube');
+    ed.setMode('edge');
+    ed.tapEdge('0,1');
+    ed.loopCut();
+    expect(ed.selected!.mesh.faces).toHaveLength(10);
+    expect(ed.selEdges.size).toBe(4);
+    ed.setMode('vertex');
+    expect(ed.selVerts).toHaveLength(4);
+    ed.setMode('face');
+    ed.tapFace(0);
+    ed.separate();
+    expect(ed.doc.objects).toHaveLength(2);
+  });
 });

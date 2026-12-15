@@ -6,22 +6,37 @@ import type { ModelEditor } from './editor';
 import { COLLISION_HINTS, exportGlb, type CollisionHint } from './export';
 import { loadImage } from './materials';
 import { createModelDoc, deserializeModel, serializeModel, type MaterialTexture, type ModelDoc } from './model';
-import { PRIMITIVES, type PrimitiveKind } from './primitives';
+import { PRIMITIVES } from './primitives';
 import { deleteModel, listModels, loadModel } from './storage';
 
 const MAX_TEXTURE = 1024;
 
 export async function addPrimitiveDialog(ed: ModelEditor): Promise<void> {
   await modal<true>('Objekt hinzufügen', (close) => {
-    const seg = h('input', { type: 'number', min: '3', max: '32', value: '8', inputmode: 'numeric' });
-    const add = (kind: PrimitiveKind) => {
-      ed.addPrimitive(kind, +seg.value || 8);
-      close(true);
+    const optBox = h('div', { class: 'prim-options' });
+    const choose = (p: (typeof PRIMITIVES)[number]) => {
+      if (!p.options) {
+        ed.addPrimitive(p.kind);
+        return close(true);
+      }
+      const o = p.options;
+      const input = h('input', { type: 'number', min: String(o.min), max: String(o.max), value: String(o.value), inputmode: 'numeric' });
+      const add = () => {
+        ed.addPrimitive(p.kind, Math.min(o.max, Math.max(o.min, Math.round(+input.value || o.value))));
+        close(true);
+      };
+      optBox.replaceChildren(
+        h('label', { class: 'field grow' }, h('span', {}, `${p.label}: ${o.label} (${o.min}–${o.max})`), input),
+        h('button', { class: 'primary', onclick: add }, 'Hinzufügen'),
+      );
+      grid.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.textContent === p.label));
+      input.focus();
     };
+    const grid = h('div', { class: 'prim-grid' }, PRIMITIVES.map((p) => h('button', { onclick: () => choose(p) }, p.label)));
     return [
-      h('div', { class: 'prim-grid' }, PRIMITIVES.map((p) => h('button', { onclick: () => add(p.kind) }, p.label))),
-      h('label', { class: 'field' }, h('span', {}, 'Segmente (Zylinder, Kegel, Kugel)'), seg),
-      h('p', { class: 'hint' }, 'Alle Grundformen sind 1 m groß (1 Einheit = 1 m in Godot) und stehen auf dem Boden.'),
+      grid,
+      optBox,
+      h('p', { class: 'hint' }, 'Alle Grundformen sind etwa 1 m groß (1 Einheit = 1 m in Godot) und stehen auf dem Boden. Formen mit Optionen (Segmente, Stufen …) fragen nach dem Antippen nach.'),
     ];
   });
 }
