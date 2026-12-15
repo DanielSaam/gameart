@@ -1,6 +1,6 @@
 # Gameart
 
-Mobile-first Web-App (PWA) zum Erstellen von Pixelart und Sprite-Animationen für Godot – unterwegs auf Handy und Tablet, offline nutzbar. Ein Low-Poly-3D-Modeler mit glTF/GLB-Export folgt.
+Mobile-first Web-App (PWA) zum Erstellen von Pixelart, Sprite-Animationen und Low-Poly-3D-Modellen für Godot – unterwegs auf Handy und Tablet, offline nutzbar.
 
 ## Funktionen (Pixelart-Editor)
 
@@ -13,7 +13,21 @@ Mobile-first Web-App (PWA) zum Erstellen von Pixelart und Sprite-Animationen fü
 - **Bedienung:** ein Finger zeichnet, zwei Finger verschieben/zoomen; am Rechner Mausrad-Zoom, Rechtsklick-Verschieben, Tastenkürzel (B, E, G, I, L, U, M, X, Strg+Z/Y, Leertaste, ←/→)
 - Rückgängig/Wiederholen (100 Schritte)
 
+## Funktionen (3D-Modeler, `#/3d`)
+
+- **Grundformen:** Würfel, Fläche, Zylinder, Kegel, Kugel (Segmente einstellbar), Keil/Rampe – 1 Einheit = 1 m in Godot
+- **Modi:** Objekt, Punkte, Flächen; Gizmo zum Verschieben/Drehen/Skalieren (auch für Punkte und Flächen), Einrasten (12,5 cm / 15°), Mehrfachauswahl
+- **Modellieren:** Extrudieren, Einrücken (Inset), Flächen teilen, Punkte verbinden, Fläche aus Punkten füllen, Normalen umdrehen, Löschen, Objekt duplizieren/spiegeln, Ursprung unten mittig
+- **Materialien:** Farben, Texturen direkt aus Pixel-Projekten (oder Bilddatei), scharf gefiltert; Box-Projektion für UVs (1 m = 1 Textur), Transparenz als Alpha-Maske
+- **Export:** **GLB (glTF 2.0)** mit eingebetteten Texturen, ein Knoten pro Objekt, optional Godot-Kollisions-Suffixe (`-col`, `-convcol`, `-colonly`)
+- **Speichern:** automatisch (IndexedDB), Projektliste mit Vorschau, Projektdatei `.gameart3d.json`
+- **Bedienung:** ein Finger dreht die Ansicht, zwei Finger verschieben/zoomen, antippen wählt aus; Tasten 1/2/3, G/R/S, E, I, A, F, Entf, Strg+D, Strg+Z/Y
+
 ## In Godot verwenden
+
+**3D:** Die `.glb` in den Projektordner legen, Godot 4 importiert sie als Szene. Für Pixel-Texturen Filter auf *Nearest* stellen (Material oder global, siehe Punkt 4).
+
+**2D:**
 
 1. Spritesheet-PNG und `.tres` in **denselben Ordner** im Godot-Projekt legen (der Pfad in der `.tres` ist relativ).
 2. `AnimatedSprite2D` anlegen und die `.tres` als *Sprite Frames* zuweisen. Animation heißt `default`.
@@ -44,7 +58,15 @@ src/
     view.ts        Canvas-Darstellung, Zoom/Pan, Touch-Eingabe
     export.ts      PNG, Spritesheet, Godot-.tres
     app.ts         Oberfläche
-  model3d/       Platzhalter für den 3D-Modeler (Three.js, glTF/GLB)
+  model3d/       3D-Modeler (Three.js, lazy geladen)
+    model.ts       Datenmodell (Polygone mit UVs) + Dateiformat
+    primitives.ts  Grundformen
+    meshops.ts     reine Mesh-Operationen (Extrudieren, Inset, UV …)
+    editor.ts      Zustand, Auswahl, Undo/Redo (ohne Three.js, getestet)
+    geometry.ts    Polygone → flach schattierte BufferGeometry
+    viewport.ts    Three.js-Szene, Orbit/Touch, Gizmo, Picking
+    export.ts      GLB-Export für Godot
+    app.ts         Oberfläche
 ```
 
 ## Veröffentlichen (GitHub Pages)

@@ -306,7 +306,7 @@ export async function mountPixelApp(root: HTMLElement): Promise<void> {
           item('Ebene in diesem Frame leeren', () => ed.clearCel()),
           item('Palette …', () => paletteDialog(ed)),
           h('hr'),
-          item('3D-Modellierung (in Arbeit)', () => (location.hash = '#/3d')),
+          item('3D-Modellierung', () => (location.hash = '#/3d')),
           h(
             'p',
             { class: 'hint' },

@@ -121,3 +121,33 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; width: 100%; }
 #toast.show { opacity: 1; transform: translateX(-50%); }
 
 .placeholder { margin: auto; text-align: center; padding: 24px; max-width: 420px; }
+
+/* ---------- 3D modeler ---------- */
+@media (min-width: 721px) {
+  .topbar [aria-label='Objekte'] { display: none; }
+}
+.model-bar { display: flex; flex-direction: column; gap: 2px; }
+.model-bar .tool-row { gap: 6px; overflow-x: auto; }
+.seg { display: flex; background: var(--bg); border-radius: 10px; padding: 2px; flex: none; }
+.actions { display: flex; gap: 4px; overflow-x: auto; padding: 2px 0; scrollbar-width: thin; }
+.act { flex: none; flex-direction: column; gap: 1px; min-height: 48px; min-width: 64px; padding: 4px 8px; font-size: 11.5px; background: var(--bg3); }
+.act.primary-act { background: #2b4a6b; border-color: var(--accent); }
+.mat-swatch { width: 38px; height: 38px; background-size: cover; image-rendering: pixelated; background-color: var(--c); }
+.stage-status { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); background: #000a; padding: 4px 12px; border-radius: 999px; font-size: 13px; pointer-events: none; white-space: nowrap; }
+.view-btns { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 4px; }
+.view-btns .chip { background: #000a; border-color: transparent; }
+.transform { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.vec-row { display: grid; grid-template-columns: 44px 1fr 1fr 1fr; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+.vec-row input { min-width: 0; padding: 0 4px; text-align: center; font-size: 13px; }
+.vec-row .axis-x { border-bottom: 2px solid #d65c5c; }
+.vec-row .axis-y { border-bottom: 2px solid #6cc35a; }
+.vec-row .axis-z { border-bottom: 2px solid #4f8fe0; }
+.layers .count { color: var(--muted); font-size: 11px; }
+.prim-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+.prim-grid button { min-height: 48px; }
+.texture-box { display: flex; gap: 10px; align-items: flex-start; }
+.texture-preview { width: 96px; height: 96px; object-fit: contain; background: #141419; border-radius: 8px; flex: none; }
+.texture-preview.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.color-label { flex: 0 0 72px; }
+.color-field { padding: 2px; height: 36px; }
+.frame-select { min-height: 28px; margin-top: 2px; width: auto; }
