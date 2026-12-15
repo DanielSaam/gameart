@@ -299,14 +299,18 @@ export class ModelEditor extends EventTarget {
   /** Moves the object origin to the center of its geometry's bottom (good pivot for Godot props). */
   originToBottom(): void {
     const o = this.selected;
-    if (!o) return;
+    if (!o || !o.mesh.verts.length) return;
     this.change(() => {
       const { min, max } = ops.meshBounds(o.mesh);
-      const c: Vec3 = [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2];
-      for (const v of o.mesh.verts) for (let i = 0; i < 3; i++) v[i] -= c[i];
-      // keep the world position (only exact without rotation/scale; good enough otherwise)
-      for (let i = 0; i < 3; i++) o.position[i] += c[i] * o.scale[i];
+      setOrigin(o, [(min[0] + max[0]) / 2, min[1], (min[2] + max[2]) / 2]);
     });
+  }
+
+  /** Moves the object origin to the center of its geometry. */
+  originToCenter(): void {
+    const o = this.selected;
+    if (!o || !o.mesh.verts.length) return;
+    this.change(() => setOrigin(o, boundsCenter(o)));
   }
 
   /* ---------- numeric input ---------- */
@@ -323,10 +327,27 @@ export class ModelEditor extends EventTarget {
     if (!o) return;
     const { min, max } = ops.meshBounds(o.mesh);
     const size = max[axis] - min[axis];
-    if (size < 1e-9 || !(meters > 0)) return this.notice('Maß muss größer als 0 sein.');
+    if (!(meters > 0)) return this.notice('Maß muss größer als 0 sein.');
+    if (size < 1e-9) return this.thicken(axis, meters);
     const scale = [...o.scale] as Vec3;
     scale[axis] = (meters / size) * Math.sign(o.scale[axis] || 1);
     this.updateObject(o.id, { scale });
+  }
+
+  /**
+   * A flat object (e.g. a separated face) has no size on one axis, so scaling
+   * can't give it height. Instead it gets a thickness: its faces are extruded
+   * along that axis into a closed solid.
+   */
+  thicken(axis: number, meters: number): void {
+    const o = this.selected;
+    if (!o) return;
+    this.change(() => {
+      const n = o.mesh.faces.map((f) => ops.faceNormal(o.mesh, f)[axis]);
+      if (!n.length || n.some((x) => Math.abs(x) < 0.99)) throw new Error('Das Objekt ist flach, aber nicht nur in dieser Richtung. Nutze Extrudieren im Flächen-Modus.');
+      ops.solidify(o.mesh, meters / Math.abs(o.scale[axis] || 1));
+    });
+    this.notice('Flaches Teil hat jetzt eine Dicke bekommen.');
   }
 
   /** Bounds of the selected vertices in object space. */
@@ -475,6 +496,7 @@ export class ModelEditor extends EventTarget {
       ops.removeUnusedVerts(mesh);
       ops.deleteFaces(o.mesh, faces);
       const part: ModelObject = { ...structuredClone({ ...o, mesh: { verts: [], faces: [] } }), id: uid('o'), name: o.name + ' Teil', mesh };
+      setOrigin(part, boundsCenter(part)); // the new part pivots around its own center
       this.doc.objects.push(part);
       this.selectedId = part.id;
       this.mode = 'object';
@@ -600,4 +622,27 @@ export class ModelEditor extends EventTarget {
       if (this.materialId === id) this.materialId = fallback;
     }, 'structure');
   }
+}
+
+function boundsCenter(o: ModelObject): Vec3 {
+  const { min, max } = ops.meshBounds(o.mesh);
+  return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+}
+
+/** Applies scale and Euler XYZ rotation (same convention as Three.js) to a local vector. */
+export function toParentSpace(o: Pick<ModelObject, 'rotation' | 'scale'>, v: Vec3): Vec3 {
+  let [x, y, z] = [v[0] * o.scale[0], v[1] * o.scale[1], v[2] * o.scale[2]];
+  const [rx, ry, rz] = o.rotation;
+  // R = Rx * Ry * Rz, applied right to left
+  [x, y] = [x * Math.cos(rz) - y * Math.sin(rz), x * Math.sin(rz) + y * Math.cos(rz)];
+  [x, z] = [x * Math.cos(ry) + z * Math.sin(ry), -x * Math.sin(ry) + z * Math.cos(ry)];
+  [y, z] = [y * Math.cos(rx) - z * Math.sin(rx), y * Math.sin(rx) + z * Math.cos(rx)];
+  return [x, y, z];
+}
+
+/** Moves the origin to local point c without moving the geometry in the world. */
+function setOrigin(o: ModelObject, c: Vec3): void {
+  for (const v of o.mesh.verts) for (let i = 0; i < 3; i++) v[i] -= c[i];
+  const d = toParentSpace(o, c);
+  for (let i = 0; i < 3; i++) o.position[i] += d[i];
 }

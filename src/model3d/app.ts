@@ -279,6 +279,9 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
       row('Skalierung', o.scale, '0.125', setVec('scale')),
       row('Maße (m)', ed.dimensions(), '0.125', (axis, v) => ed.setDimension(axis, v)),
     ];
+    const flat = ed.dimensions().findIndex((d) => d < 1e-6);
+    if (o.mesh.faces.length && flat >= 0)
+      parts.push(h('p', { class: 'hint' }, `Flaches Teil: Bei „Maße ${'XYZ'[flat]}“ eine Zahl eingeben, um ihm diese Dicke zu geben. Skalieren geht bei 0 nicht.`));
     const b = ed.mode !== 'object' ? ed.selectionBounds() : null;
     if (b) {
       const center = [0, 1, 2].map((i) => (b.min[i] + b.max[i]) / 2) as Vec3;
@@ -292,7 +295,7 @@ export async function mount3dApp(root: HTMLElement): Promise<void> {
     } else if (ed.mode !== 'object') parts.push(h('p', { class: 'hint' }, 'Punkte oder Flächen antippen, um deren Mitte und Größe einzugeben.'));
     parts.push(
       h('small', { class: 'hint' }, `${o.mesh.verts.length} Punkte · ${o.mesh.faces.length} Flächen`),
-      h('button', { onclick: () => ed.originToBottom() }, 'Ursprung unten mittig'),
+      h('div', { class: 'row' }, h('button', { onclick: () => ed.originToCenter() }, 'Ursprung zur Mitte'), h('button', { onclick: () => ed.originToBottom() }, 'Ursprung unten')),
     );
     transformEl.replaceChildren(...parts);
   }
