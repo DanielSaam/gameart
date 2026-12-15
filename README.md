@@ -24,6 +24,10 @@ Mobile-first Web-App (PWA) zum Erstellen von Pixelart, Sprite-Animationen und Lo
 - **Speichern:** automatisch (IndexedDB), Projektliste mit Vorschau, Projektdatei `.gameart3d.json`
 - **Bedienung:** ein Finger dreht die Ansicht, zwei Finger verschieben/zoomen, antippen wählt aus; Tasten 1–4, G/R/S, L (Loop-Cut), E, I, A, F, Entf, Strg+D, Strg+Z/Y
 
+## Speichern unter
+
+Exporte und Projektdateien öffnen einen „Speichern unter“-Dialog, in dem du Ordner und Namen wählst (z. B. direkt den Godot-Projektordner). Der Browser merkt sich den zuletzt genutzten Ordner getrennt für Pixel-Exporte, 3D-Exporte und Projektdateien. Wo der Browser keinen solchen Dialog anbietet, erscheint das Teilen-Menü (Dateien-App, Drive …), sonst landet die Datei im Download-Ordner.
+
 ## In Godot verwenden
 
 **3D:** Die `.glb` in den Projektordner legen, Godot 4 importiert sie als Szene. Für Pixel-Texturen Filter auf *Nearest* stellen (Material oder global, siehe Punkt 4).

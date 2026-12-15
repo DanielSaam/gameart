@@ -1,5 +1,5 @@
 import { h, modal, toast } from '../shared/dom';
-import { downloadBlob, pickFile, shareOrDownload } from '../shared/files';
+import { pickFile, saveFile, type SaveResult } from '../shared/files';
 import { compositeFrame, safeName, surfaceToCanvas } from '../pixel/export';
 import { listProjects, loadProject } from '../pixel/storage';
 import type { ModelEditor } from './editor';
@@ -86,8 +86,17 @@ export async function openModelFile(): Promise<ModelDoc | null> {
   return deserializeModel(await file.text());
 }
 
-export function saveModelFile(doc: ModelDoc): void {
-  downloadBlob(new Blob([serializeModel(doc)], { type: 'application/json' }), `${safeName(doc.name)}.gameart3d.json`);
+export async function saveModelFile(doc: ModelDoc): Promise<void> {
+  try {
+    report(await saveFile(new Blob([serializeModel(doc)], { type: 'application/json' }), `${safeName(doc.name)}.gameart3d.json`, { id: 'gameart-project', description: 'Gameart-3D-Projekt' }));
+  } catch (e) {
+    toast((e as Error).message);
+  }
+}
+
+function report(result: SaveResult): void {
+  if (result === 'saved') toast('Gespeichert.');
+  else if (result === 'downloaded') toast('Im Download-Ordner gespeichert.');
 }
 
 export async function exportDialog(ed: ModelEditor): Promise<void> {
@@ -98,8 +107,12 @@ export async function exportDialog(ed: ModelEditor): Promise<void> {
     btn.addEventListener('click', async () => {
       btn.disabled = true;
       try {
-        const blob = await exportGlb(ed.doc, { collision: col.value as CollisionHint });
-        await shareOrDownload(blob, `${safeName(name.value) || 'modell'}.glb`);
+        report(
+          await saveFile(() => exportGlb(ed.doc, { collision: col.value as CollisionHint }), `${safeName(name.value) || 'modell'}.glb`, {
+            id: 'gameart-3d-export',
+            description: 'glTF-Binärdatei',
+          }),
+        );
       } catch (e) {
         toast((e as Error).message);
       } finally {
